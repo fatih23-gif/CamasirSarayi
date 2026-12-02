@@ -153,3 +153,56 @@ test("boş makine detayından istenen makine ayrılabilir", () => {
   advance(state, now + 4 * minute + 1000);
   assert.equal(state.inbox.filter(item => item.title === "Sıra hakkın bitmek üzere").length, 1);
 });
+
+
+test("gecersiz yikama sureleri reddedilir", () => {
+  const state = fixture();
+  join(state, "first");
+
+  for (const minutes of [0, -1, 241, 1.5, "30"]) {
+    assert.throws(() =>
+      run(state, "first", "start", { id: "1", minutes })
+    );
+  }
+
+  assert.equal(state.machines[0].status, "CLAIMED");
+  assert.equal(state.machines[0].uid, "first");
+});
+
+test("minimum ve maksimum yikama sureleri kabul edilir", () => {
+  for (const minutes of [1, 240]) {
+    const state = fixture();
+    join(state, "first");
+    run(state, "first", "start", { id: "1", minutes });
+
+    assert.equal(state.machines[0].status, "RUNNING");
+    assert.equal(state.machines[0].minutes, minutes);
+    assert.equal(state.machines[0].end, now + minutes * minute);
+  }
+});
+
+test("kullanim hakkindan vazgecilince sira devredilir", () => {
+  const state = fixture();
+  join(state, "first");
+  join(state, "second");
+
+  run(state, "first", "leave");
+
+  assert.equal(state.machines[0].uid, "second");
+  assert.equal(state.machines[0].status, "CLAIMED");
+  assert.equal(state.queue.length, 0);
+});
+
+test("ogrenci baska ogrencinin bildirimini degistiremez", () => {
+  const state = fixture();
+  join(state, "first");
+
+  const item = state.inbox.find(n => n.uid === "first");
+  assert.ok(item);
+
+  run(state, "second", "read", { id: item.id });
+  assert.equal(item.read, false);
+
+  run(state, "first", "read", { id: item.id });
+  assert.equal(item.read, true);
+});

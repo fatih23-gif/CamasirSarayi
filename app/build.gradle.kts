@@ -18,7 +18,6 @@ android {
         targetSdk = 36
         versionCode = 13
         versionName = "1.11"
-        buildConfigField("boolean", "APPLE_SIGN_IN_ENABLED", (providers.gradleProperty("camasirAppleSignIn").orNull == "true").toString())
         buildConfigField("String", "LAUNDRY_WORKER_URL", "\"$laundryWorkerUrl\"")
     }
     buildFeatures {
@@ -35,7 +34,6 @@ dependencies {
     implementation("org.chromium.net:cronet-bundled:500.1.0")
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
-    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")

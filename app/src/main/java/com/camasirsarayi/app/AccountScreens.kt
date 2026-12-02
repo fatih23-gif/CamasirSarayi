@@ -133,7 +133,13 @@ internal fun MainActivity.login(adminLogin: Boolean) {
         auth.signInWithEmailAndPassword(address, password.text.toString()).addOnCompleteListener {
             model.busy = false
             if (isDestroyed) return@addOnCompleteListener
-            if (it.isSuccessful) resumeAccount(adminLogin)
+            if (it.isSuccessful) {
+                android.widget.Toast.makeText(
+                    this, "Giriş başarılı.",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+                resumeAccount(adminLogin)
+            }
             else message(if (it.exception is FirebaseNetworkException) "İnternet bağlantısını kontrol et."
                 else "Giriş yapılamadı. E-posta ve şifreni kontrol et.")
         }
