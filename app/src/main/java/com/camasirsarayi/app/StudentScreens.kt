@@ -32,7 +32,11 @@ internal fun statusColor(status: String) = when (status) {
 }
 internal fun MainActivity.machineSummary(machine: JSONObject): String = when (machine.optString("status")) {
     "AVAILABLE" -> "Kullanıma hazır"
-    "RUNNING" -> "${((machine.optLong("end") - now + 59999) / 60000).coerceAtLeast(0)} dk kaldı"
+    "RUNNING" -> {
+        val end = machine.optLong("end")
+        if (end <= 0) "Kalan süre bilgisi alınamadı"
+        else "${((end - now + 59999) / 60000).coerceAtLeast(0)} dk kaldı"
+    }
     "AWAITING_UNLOAD" -> "Boşaltılmayı bekliyor"
     "OUT_OF_SERVICE" -> "Kullanım dışı"
     "CLAIMED" -> "Sıradaki öğrenciye ayrıldı"
@@ -169,7 +173,9 @@ internal fun MainActivity.machineList() {
         list.removeAllViews()
         rows(candidates.filter { model.filter.isBlank() || it.optString("status") == model.filter }
             .filter { it.optString("name").contains(search.text.toString().trim(), true) }
-            .map(::machineRow), list, "Bu filtreye uygun makine yok.")
+            .map(::machineRow), list,
+            if (candidates.isEmpty()) "Bu çamaşırhanede henüz makine yok."
+            else "Arama veya filtreye uygun makine yok.")
     }
     search.doAfterTextChanged { reload() }
     reload()

@@ -88,8 +88,12 @@ internal fun MainActivity.members() {
     rows(pending.map { item ->
         Row(item.optString("name"), "Yeni üyelik talebi", R.drawable.ic_profile, "İncele", amber) {
             if (model.offline) message("İşlem için internet bağlantısı gerekiyor.")
-            else choose("Üyelik başvurusu", listOf("Onayla", "Reddet")) {
-                request("member", mapOf("uid" to item.optString("id"), "status" to if (it == 0) "ACTIVE" else "REJECTED"))
+            else choose("Üyelik başvurusu", listOf("Onayla", "Reddet")) { index ->
+                val decision = if (index == 0) "ACTIVE" else "REJECTED"
+                val action = if (index == 0) "onaylamak" else "reddetmek"
+                confirm("Üyelik kararı", "Bu üyelik başvurusunu $action istediğine emin misin?") {
+                    request("member", mapOf("uid" to item.optString("id"), "status" to decision))
+                }
             }
         }
     }, empty = "Onay bekleyen üye yok.")
