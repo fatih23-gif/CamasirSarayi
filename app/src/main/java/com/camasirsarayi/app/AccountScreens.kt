@@ -107,13 +107,17 @@ internal fun MainActivity.login(adminLogin: Boolean) {
     val email = field("E-posta", if (adminLogin) "Kurumsal e-posta adresin" else "E-posta adresin", email = true)
     val password = field("Şifre", password = true)
     accountLink("Şifremi unuttum") {
+        if (model.busy) return@accountLink
         val auth = repo.auth
         if (auth == null) message("Şifre sıfırlama için Firebase bağlantısı gerekiyor.")
         else if (!Patterns.EMAIL_ADDRESS.matcher(email.text.toString().trim()).matches()) email.error = "Geçerli bir e-posta yaz."
         else {
             auth.setLanguageCode("tr")
+            model.busy = true
             auth.sendPasswordResetEmail(email.text.toString().trim()).addOnCompleteListener {
-            message(if (it.isSuccessful) "Sıfırlama bağlantısı gönderildi." else "Bağlantı gönderilemedi.")
+                model.busy = false
+                if (isDestroyed) return@addOnCompleteListener
+                message(if (it.isSuccessful) "Sıfırlama bağlantısı gönderildi." else "Bağlantı gönderilemedi.")
             }
         }
     }
@@ -640,7 +644,7 @@ internal fun MainActivity.enroll() {
         val value = code.text.toString().trim().uppercase(Locale.ROOT)
         if (!Regex("[A-Z0-9]{6}").matches(value)) { code.error = "Yönetimin verdiği 6 karakterli kodu gir."; return@button }
         val name = nameInput?.text?.toString()?.trim() ?: model.name
-        if (name.length < 3) { message("Adını ve soyadını gir."); return@button }
+        if (name.length !in 3..120) { message("Ad ve soyad 3-120 karakter olmalı."); return@button }
         repo.dormId = dorm.optString("id")
         request("enroll", mapOf("code" to value, "name" to name)) { route("pending", true) }
     }
