@@ -219,18 +219,19 @@ class MainActivity : AppCompatActivity() {
                 }
                 val code = it.laundryErrorCode()
                 val errorMessage = when {
-                    action == "machine" && (it is java.io.IOException ||
-                        code == com.google.firebase.functions.FirebaseFunctionsException.Code.UNAVAILABLE) ->
-                        "Makine kaydının sonucunu doğrulayamadık. Listeyi kontrol edip gerekirse tekrar dene."
-                    action == "managerAccess" && code != com.google.firebase.functions.FirebaseFunctionsException.Code.NOT_FOUND ->
-                        "Personel yetkisi kontrol edilemedi. Tekrar dene."
                     code != com.google.firebase.functions.FirebaseFunctionsException.Code.NOT_FOUND -> null
                     action == "managerAccess" -> "Yönetici hizmeti henüz yayında değil."
                     action == "enroll" -> "Yurt katılımı henüz açılmadı. Yurt listesi üzerinden yurtları inceleyebilirsin."
                     else -> null
                 }
-                val detail = errorMessage ?: it.localizedMessage ?: "İşlem tamamlanamadı."
-                if (action == "machine") actionFeedback(detail) else message(detail)
+                val codeName = if (it is com.google.firebase.FirebaseNetworkException) "NETWORK" else code?.name
+                val knownMessage = connectionMessage(it, codeName)
+                val businessMessage = if (codeName in setOf("INVALID_ARGUMENT", "FAILED_PRECONDITION", "ALREADY_EXISTS")) it.message else null
+                val uncertain = action !in readActions && shouldCheckBeforeRepeating(it, codeName)
+                val detail = errorMessage ?: knownMessage ?: businessMessage ?: "İşlem tamamlanamadı. Lütfen tekrar dene."
+                if ((uncertain || it is OfflineRequestException) && model.page in signedInPages) markStatusStale()
+                val feedback = if (uncertain) "$detail Yeniden işlem yapmadan önce güncel durumu kontrol et." else detail
+                if (action == "machine") actionFeedback(feedback) else message(feedback)
             }
         }
     }
@@ -246,8 +247,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val readActions = setOf("status", "catalog", "managerAccess", "staffStatus", "staffReviews")
+
     private fun refreshStatus() {
-        if (refreshing) return
+        if (refreshing || model.busy) return
         refreshing = true
         val currentOperation = operation
         val dorm = repo.dormId
@@ -277,12 +280,15 @@ class MainActivity : AppCompatActivity() {
                     model.state = JSONObject()
                     repo.dormId = ""
                     resumeAccount()
-                } else if (!model.offline) {
-                    model.offline = true
-                    if (model.page in formPages || model.editing) updateBanner() else renderKeepingScroll()
-                }
+                } else markStatusStale()
             }
         }
+    }
+
+    private fun markStatusStale() {
+        if (model.offline) return
+        model.offline = true
+        if (model.page in formPages || model.editing) updateBanner() else renderKeepingScroll()
     }
 
     private fun renderKeepingScroll() {
@@ -326,7 +332,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateBanner() {
         ui.banner.isVisible = model.offline || demo && model.page != "welcome"
-        ui.banner.text = if (model.offline) "Çevrimdışısın • Son güncelleme: ${clock(model.lastUpdate)}" else getString(R.string.demo_notice)
+        ui.banner.text = if (model.offline) {
+            val last = if (model.lastUpdate > 0) " • Son güncelleme: ${clock(model.lastUpdate)}" else ""
+            "Güncel veriye ulaşılamadı$last • Yeniden dene"
+        } else getString(R.string.demo_notice)
+        ui.banner.setOnClickListener(if (model.offline) android.view.View.OnClickListener { refreshStatus() } else null)
+        ui.banner.isClickable = model.offline
     }
 
     internal fun render() {

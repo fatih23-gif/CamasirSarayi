@@ -95,7 +95,7 @@ internal class LaundryRepository(context: Context) {
         }
         val network = connectivity?.let { it.getNetworkCapabilities(it.activeNetwork) }
         if (network?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true) {
-            result(Result.failure(IllegalStateException("İnternet bağlantısı yok.")))
+            result(Result.failure(OfflineRequestException()))
             return
         }
         val function = if (action == "deleteAccount") "deleteAccount" else "laundry"
@@ -141,7 +141,8 @@ internal class LaundryRepository(context: Context) {
                 if (task.isSuccessful) {
                     @Suppress("UNCHECKED_CAST")
                     val data = task.result.data as? Map<String, Any>
-                    result(Result.success(if (data == null) JSONObject() else JSONObject(data)))
+                    if (data != null) result(Result.success(JSONObject(data)))
+                    else result(Result.failure(WorkerRequestException(FirebaseFunctionsException.Code.INTERNAL, "Geçersiz yanıt.")))
                 } else {
                     finishCall(action, Result.failure(task.exception ?: IllegalStateException("Sunucuya ulaşılamadı.")), result)
                 }
@@ -184,14 +185,15 @@ internal class LaundryRepository(context: Context) {
             val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             val response = runCatching { JSONObject(body) }.getOrNull()
             if (statusCode in 200..299) {
-                return response?.optJSONObject("result") ?: error("Sunucudan geçerli bir yanıt alınamadı.")
+                return response?.optJSONObject("result")
+                    ?: throw WorkerRequestException(FirebaseFunctionsException.Code.INTERNAL, "Geçersiz yanıt.")
             }
             val error = response?.optJSONObject("error")
             val diagnostic = Regex("\\(([A-Z0-9_]+)\\)$").find(error?.optString("message").orEmpty())?.groupValues?.get(1)
             if (diagnostic != null) workerLog(requestId, "response:diagnostic=$diagnostic")
             val code = runCatching {
                 FirebaseFunctionsException.Code.valueOf(error?.optString("code").orEmpty().uppercase(java.util.Locale.ROOT).replace('-', '_'))
-            }.getOrDefault(if (statusCode == 404) FirebaseFunctionsException.Code.NOT_FOUND else FirebaseFunctionsException.Code.UNAVAILABLE)
+            }.getOrDefault(FirebaseFunctionsException.Code.valueOf(httpFailureName(statusCode)))
             throw WorkerRequestException(code, error?.optString("message").orEmpty().ifBlank { "Sunucuya ulaşılamadı." })
         } catch (error: java.io.IOException) {
             val cause = error.cause?.javaClass?.simpleName.orEmpty()
