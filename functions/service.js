@@ -1,4 +1,6 @@
 const { advance, change } = require("./laundry");
+const { estimateWait } = require("./wait-estimate");
+const { randomUUID } = require("node:crypto");
 const { managerEmail, managerGrantId, managerGrantPath, isDormId, grantedDorms } = require("./manager-access");
 const { kykAccess, staffActions } = require("./kyk-access");
 
@@ -25,17 +27,65 @@ function saveCatalog(tx, dormId, {name, city, district, active}) {
   tx.set("dormCatalog/" + dormId, { name, city, district, active });
 }
 
-async function advanceDorms(db) {
+function pushEvents(state, previousId, previousNear, now) {
+  const boundary = state.inbox.findIndex(item => item.id === previousId);
+  const fresh = state.inbox.slice(0, boundary < 0 ? state.inbox.length : boundary);
+  const events = fresh.filter(item => ["queue", "claim", "unloaded"].includes(item.kind));
+  const counts = new Map();
+  for (const entry of state.queue) {
+    const position = (counts.get(entry.room) || 0) + 1;
+    counts.set(entry.room, position);
+    if (position === 2 && !previousNear.has(entry.uid)) {
+      events.push({ id: randomUUID(), uid: entry.uid, kind: "near", title: "Sıran yaklaşıyor", body: "Önünde bir öğrenci kaldı.", at: now });
+    }
+  }
+  return events.reverse();
+}
+
+function nearStudents(state) {
+  const seen = new Map();
+  return new Set(state.queue.filter(entry => {
+    const count = (seen.get(entry.room) || 0) + 1;
+    seen.set(entry.room, count);
+    return count === 2;
+  }).map(entry => entry.uid));
+}
+
+function persistEvents(tx, dormId, events) {
+  for (const event of events) {
+    tx.set("pushOutbox/" + event.id, {
+      ...event, dormId, dueAt: event.at, attempts: 0,
+      expires: event.at + (event.kind === "claim" ? 300000 : 600000),
+    });
+  }
+}
+
+async function advanceDorms(db, { persistPush = false, canContinue = () => true } = {}) {
   const due = await db.listDueDorms(Date.now());
   for (const { id } of due) {
-    await db.runTransaction(async tx => {
-      const path = "dorms/" + id;
-      const state = await tx.get(path);
-      if (!state?.active) return;
-      const before = JSON.stringify(state);
-      advance(state, Date.now());
-      saveDorm(tx, path, state, before);
-    });
+    if (!canContinue()) break;
+    try {
+      await db.runTransaction(async tx => {
+        const path = "dorms/" + id;
+        const state = await tx.get(path);
+        if (!state?.active) {
+          if (state && "nextChangeAt" in state) {
+            delete state.nextChangeAt;
+            tx.set(path, state);
+          }
+          return;
+        }
+        const before = JSON.stringify(state);
+        const previousId = state.inbox[0]?.id;
+        const previousNear = persistPush && nearStudents(state);
+        const now = Date.now();
+        advance(state, now);
+        saveDorm(tx, path, state, before);
+        if (persistPush) persistEvents(tx, id, pushEvents(state, previousId, previousNear, now));
+      });
+    } catch {
+      console.warn("Zamanı gelen yurt işlemi sonraki tura kaldı.");
+    }
   }
 }
 function snapshot(state, uid, now) {
@@ -55,6 +105,9 @@ function snapshot(state, uid, now) {
       ...entry, mine: student === uid, ...fullAdmin && { uid: student, name: state.members[student]?.name || "Öğrenci" },
     })) : [],
     position: active && room ? state.queue.filter(item => item.room === room).findIndex(item => item.uid === uid) + 1 : 0,
+    ...(active && member.role === "STUDENT" && { waitEstimates: Object.fromEntries(state.rooms.map(item => [
+      item.id, estimateWait(state.machines, state.queue, state.history, item.id, uid, now),
+    ])) }),
     history: active ? state.history.filter(item => fullAdmin || item.uid === uid) : [],
     faults: admin ? state.faults.map(({ uid: reporterId, ...item }) => ({
       ...item, ...(fullAdmin ? { uid: reporterId, reporter: state.members[reporterId]?.name || "Öğrenci" } : {}),
@@ -299,6 +352,8 @@ async function laundry(db, request) {
       if (limit) tx.delete(limitRef);
     }
     const before = JSON.stringify(state);
+    const previousId = state.inbox[0]?.id;
+    const previousNear = request.onPush && nearStudents(state);
     advance(state, now);
     if (action !== "status") {
       try {
@@ -310,13 +365,16 @@ async function laundry(db, request) {
     }
     saveDorm(tx, path, state, before);
     if (action === "settings") saveCatalog(tx, dormId, state);
-    return snapshot(state, uid, now);
+    const events = request.onPush && pushEvents(state, previousId, previousNear, now);
+    if (request.persistPush && events?.length) persistEvents(tx, dormId, events);
+    return { view: snapshot(state, uid, now), events };
   });
   if (response.enrollmentError === "resource-exhausted") {
     throw new ServiceError("resource-exhausted", "Çok fazla kod denemesi yapıldı. 15 dakika sonra tekrar dene.");
   }
   if (response.enrollmentError) throw new ServiceError("failed-precondition", "Katılım kodu geçersiz.");
-  return response;
+  if (response.events?.length) await request.onPush(dormId, response.events);
+  return response.view || response;
 }
 
 async function requireStaffReviewer(store, dorm, auth, dormId) {
@@ -366,7 +424,10 @@ async function deleteAccount(db, request, deleteUser) {
     const grantId = managerIdentity(request.auth);
     const allowed = grantId && dorms.some(({ data }) => ownMember(data, uid)?.managerGrant === grantId)
       ? grantedDorms(await tx.get(managerGrantPath(grantId))) : [];
-    if (!preview) tx.delete("staffApplications/" + uid);
+    if (!preview) {
+      tx.delete("staffApplications/" + uid);
+      tx.delete("pushDevices/" + uid);
+    }
     for (const doc of dorms) {
       const state = doc.data;
       const path = "dorms/" + doc.id;

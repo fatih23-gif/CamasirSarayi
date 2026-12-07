@@ -1,26 +1,29 @@
 import { Buffer } from "node:buffer";
 
 const tokenUrl = "https://oauth2.googleapis.com/token";
-let cachedToken;
+const cachedTokens = new Map();
 const encode = value => Buffer.from(value).toString("base64url");
 
-async function accessToken(env, fetcher) {
+export async function accessToken(env, fetcher, messaging = false) {
   let credential;
-  try { credential = JSON.parse(env.FIRESTORE_SERVICE_ACCOUNT); }
+  try { credential = JSON.parse(messaging ? env.FCM_SERVICE_ACCOUNT : env.FIRESTORE_SERVICE_ACCOUNT); }
   catch { throw Object.assign(new Error("Invalid Firestore binding"), { diagnostic: "FS_BINDING" }); }
   const { client_email: email, private_key: pem, private_key_id: kid, project_id: project } = credential || {};
   if (project !== env.FIREBASE_PROJECT_ID || !email || !pem || !kid) {
     throw Object.assign(new Error("Invalid Firestore service account"), { diagnostic: "FS_ACCOUNT" });
   }
   const now = Math.floor(Date.now() / 1000);
-  if (cachedToken?.kid === kid && cachedToken.expires > now + 60) return cachedToken.value;
+  const scope = "https://www.googleapis.com/auth/" + (messaging ? "firebase.messaging" : "datastore");
+  const cacheKey = kid + ":" + scope;
+  const cachedToken = cachedTokens.get(cacheKey);
+  if (cachedToken?.expires > now + 60) return cachedToken.value;
   const key = await crypto.subtle.importKey(
     "pkcs8", Buffer.from(pem.replace(/-----[^-]+-----|\s/g, ""), "base64"),
     { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"],
   ).catch(() => { throw Object.assign(new Error("Invalid Firestore signing key"), { diagnostic: "FS_SIGNING_KEY" }); });
   const header = JSON.stringify({ alg: "RS256", typ: "JWT", kid });
   const claims = JSON.stringify({
-    iss: email, aud: tokenUrl, scope: "https://www.googleapis.com/auth/datastore",
+    iss: email, aud: tokenUrl, scope,
     iat: now, exp: now + 600,
   });
   const unsigned = encode(header) + "." + encode(claims);
@@ -36,8 +39,8 @@ async function accessToken(env, fetcher) {
   if (!response.ok || typeof data.access_token !== "string") {
     throw Object.assign(new Error("Firestore OAuth request failed"), { diagnostic: "FS_OAUTH_" + response.status });
   }
-  cachedToken = { kid, value: data.access_token, expires: now + Number(data.expires_in) };
-  return cachedToken.value;
+  cachedTokens.set(cacheKey, { value: data.access_token, expires: now + Number(data.expires_in) });
+  return data.access_token;
 }
 
 function encodeFields(data) {
@@ -91,10 +94,11 @@ export function firestoreStore(env, fetcher = fetch) {
     return payload;
   }
   const filter = (fieldPath, op, value) => ({ fieldFilter: { field: { fieldPath }, op, value: encodeValue(value) } });
-  async function list(where, transaction, limit, fields, collectionId = "dorms") {
+  async function list(where, transaction, limit, fields, collectionId = "dorms", orderField) {
     const rows = await request(":runQuery", {
       structuredQuery: {
         from: [{ collectionId }], where, limit,
+        orderBy: orderField && [{ field: { fieldPath: orderField }, direction: "ASCENDING" }],
         select: fields && { fields: fields.map(fieldPath => ({ fieldPath })) },
       },
       transaction,
@@ -125,6 +129,7 @@ export function firestoreStore(env, fetcher = fetch) {
           async get(path) {
             return (await getMany([path], transaction))[0];
           },
+          getMany: paths => getMany(paths, transaction),
           listDorms: activeOnly => listDorms(activeOnly, transaction),
           set: (path, data) => writes.push({ update: { name: root + "/" + path, fields: encodeFields(data) } }),
           delete: path => writes.push({ delete: root + "/" + path }),
@@ -163,7 +168,10 @@ export function firestoreStore(env, fetcher = fetch) {
       const member = "members.`" + uid + "`";
       return list(filter(member + ".role", "EQUAL", "ADMIN"), undefined, 40, ["name", "city", "district", "active", member]);
     },
-    listDueDorms: now => list(filter("nextChangeAt", "LESS_THAN_OR_EQUAL", now), undefined, 16),
+    listDueDorms: now => list(filter("nextChangeAt", "LESS_THAN_OR_EQUAL", now),
+      undefined, 16, ["nextChangeAt"], "dorms", "nextChangeAt"),
+    listDuePush: (now, limit) => list(filter("dueAt", "LESS_THAN_OR_EQUAL", now),
+      undefined, limit, ["dueAt"], "pushOutbox", "dueAt"),
     runTransaction,
   };
 }

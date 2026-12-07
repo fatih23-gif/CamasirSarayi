@@ -44,6 +44,56 @@ class MainActivity : AppCompatActivity() {
             }
     }
     private var refreshing = false
+    private val queuePush by lazy { QueuePush(this, repo) }
+    private val notificationPermission = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) {
+        if (it) queuePush.sync()
+        if (model.page == "queue") renderKeepingScroll()
+    }
+
+    internal fun queueNotificationSettings() {
+        if (demo || BuildConfig.LAUNDRY_WORKER_URL.isBlank()) return
+        if (!queuePush.allowed()) {
+            notice("Bildirimler kapalı. Sıra ve makine bildirimlerini almak için ayarlardan bildirim iznini açabilirsiniz.")
+            button("Ayarlar’dan aç", lightSlate, navyTitle) { startActivity(queuePush.settingsIntent()) }
+            if (android.os.Build.VERSION.SDK_INT >= 33 && !settings.getBoolean("queue_permission_requested", false)) {
+                button("Bildirim izni ver", lightSlate, navyTitle) {
+                    settings.edit().putBoolean("queue_permission_requested", true).apply()
+                    notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        } else {
+            button(if (queuePush.near) "Yaklaşma hatırlatmasını kapat" else "Sıram yaklaşınca haber ver", lightSlate, navyTitle) {
+                queuePush.near = !queuePush.near
+                renderKeepingScroll()
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        refreshStatus()
+    }
+
+    private fun openQueueNotification() {
+        val incoming = intent ?: return
+        if (incoming.action != "com.camasirsarayi.app.QUEUE_NOTIFICATION") return
+        incoming.action = null
+        val keys = listOf("uid", "dormId", "installation", "expires")
+        val payload = keys.associateWith { incoming.getStringExtra(it).orEmpty() }
+        if (member.optString("role") != "STUDENT" || member.optString("status") != "ACTIVE" ||
+            !queuePush.accepts(payload)) return
+        val kind = incoming.getStringExtra("kind")
+        if (kind == "claim") {
+            val current = mine ?: return
+            val expires = current.optLong("expires")
+            if (current.optString("status") != "CLAIMED" || expires <= now ||
+                expires != payload["expires"]?.toLongOrNull()) return
+        }
+        route(if (kind == "unloaded") "history" else "queue", true)
+    }
     private val timer = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
         override fun run() {
@@ -66,6 +116,7 @@ class MainActivity : AppCompatActivity() {
         AppCompatDelegate.setDefaultNightMode(settings.getInt("theme", AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM))
         super.onCreate(savedInstanceState)
         repo = LaundryRepository(applicationContext)
+        QueuePush.createChannel(this)
         if (savedInstanceState != null) {
             model.adminSignIn = savedInstanceState.getBoolean("adminSignIn")
             model.appleDeletion = savedInstanceState.getBoolean("appleDeletion")
@@ -102,6 +153,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (model.page == "queue") renderKeepingScroll()
         timer.post(refresh)
         timer.post(ticker)
     }
@@ -188,6 +240,10 @@ class MainActivity : AppCompatActivity() {
         model.receivedAt = SystemClock.elapsedRealtime()
         model.lastUpdate = System.currentTimeMillis()
         model.offline = false
+        if (member.optString("role") == "STUDENT" && member.optString("status") == "ACTIVE") {
+            queuePush.sync()
+            if (intent?.action == "com.camasirsarayi.app.QUEUE_NOTIFICATION") ui.root.post { openQueueNotification() }
+        }
     }
 
     private fun refreshStatus() {
@@ -239,6 +295,7 @@ class MainActivity : AppCompatActivity() {
         feedbackBar?.dismiss()
         operation++
         model.busy = false
+        queuePush.signOut()
         repo.auth?.signOut()
         clearProviderSession()
         model.adminSignIn = false

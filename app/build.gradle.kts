@@ -2,7 +2,9 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
-if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
+if (file("google-services.json").exists() || file("src/debug/google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
 
 val laundryWorkerUrl = providers.gradleProperty("camasirWorkerUrl").orNull.orEmpty().trimEnd('/')
 require(laundryWorkerUrl.isEmpty() || Regex("""https://[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev""").matches(laundryWorkerUrl)) {
@@ -19,6 +21,11 @@ android {
         versionCode = 13
         versionName = "1.11"
         buildConfigField("String", "LAUNDRY_WORKER_URL", "\"$laundryWorkerUrl\"")
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+        }
     }
     buildFeatures {
         viewBinding = true
@@ -43,6 +50,7 @@ dependencies {
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-functions")
+    implementation("com.google.firebase:firebase-messaging")
     debugImplementation("com.google.firebase:firebase-appcheck-debug")
     releaseImplementation("com.google.firebase:firebase-appcheck-playintegrity")
 }

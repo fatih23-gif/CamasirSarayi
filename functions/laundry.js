@@ -43,7 +43,7 @@ function advance(state, now) {
       status: "CLAIMED", uid: entry.uid, claimId: randomUUID(),
       issuedAt: now, expires: now + 5 * minute, reminded: false,
     });
-    notify(state, entry.uid, "Sıra hakkın başladı", machine.name + " · 5 dakikan var.", now, "claim");
+    notify(state, entry.uid, "Sıra hakkın başladı", machine.name + " senin için ayrıldı. Kullanımı başlatmak için 5 dakikan var.", now, "claim", machine.id);
   }
 }
 function release(machine) {
@@ -74,7 +74,8 @@ function change(state, uid, action, args, now, joinCode) {
       const room = machine?.room || args.room;
       requireRule(state.rooms.some(item => item.id === room), "Çamaşırhane bulunamadı.");
       state.queue.push({ uid, room, at: now, preferred: machine?.id || "" });
-      notify(state, uid, "Sıraya katıldın", "Ortak çamaşırhane sırasına eklendin.", now, "queue");
+      notify(state, uid, "Sıraya katıldın",
+        "Sıradaki konumun: " + state.queue.filter(entry => entry.room === room).length + ".", now, "queue");
       break;
     }
     case "leave":
@@ -103,7 +104,8 @@ function change(state, uid, action, args, now, joinCode) {
     }
     case "unload":
       requireRule(machine?.status === "AWAITING_UNLOAD" && !admin && machine.uid === uid, "Bu yıkamayı kapatamazsın.");
-      state.history.unshift({ uid: machine.uid, name: machine.name, minutes: machine.minutes, at: now, updates: machine.durationUpdates || [] });
+      state.history.unshift({ uid: machine.uid, machineId: machine.id, name: machine.name, minutes: machine.minutes, at: now, updates: machine.durationUpdates || [] });
+      notify(state, uid, "Makinen boşaldı", machine.name + " boşaltıldı.", now, "unloaded", machine.id);
       release(machine);
       break;
     case "report": {

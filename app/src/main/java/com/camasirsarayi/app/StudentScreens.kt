@@ -213,6 +213,7 @@ internal fun MainActivity.machineDetail() {
 
 internal fun MainActivity.studentQueue() {
     if (rooms.isEmpty()) return notice("Yurduna henüz çamaşırhane eklenmedi.")
+    queueNotificationSettings()
     val active = mine
     if (active?.optString("status") == "CLAIMED") {
         notice("✓  Sıra sana geldi!\n${active.optString("name")} senin için ayrıldı.", green)
@@ -238,11 +239,13 @@ internal fun MainActivity.studentQueue() {
         center(position.toString(), 54, navyTitle)
         center("Önünde ${position - 1} öğrenci var.")
         val joined = state.items("queue").firstOrNull { it.optBoolean("mine") }
+        queueWaitEstimate(joined?.optString("room") ?: activeRoom())
         notice("Sıraya girişin: ${clock(joined?.optLong("at") ?: 0)}. Sıra sana geldiğinde 5 dakikan var.")
         button("Sıradan Ayrıl", pink, Color.rgb(165, 33, 61), online = true) {
             confirm("Sıradan ayrıl", "Tekrar katılırsan sıranın sonuna eklenirsin.") { request("leave") }
         }
     } else {
+        queueWaitEstimate(activeRoom())
         stats(listOf(Triple(count.toString(), "Bekleyen öğrenci", lightSlate), Triple("5 dk", "Kullanım hakkı", green)))
         notice("Ortak sıra katılma zamanına göre ilerler. Uygun bir makine boşaldığında sıradaki öğrenciye atanır.")
         button("Sıraya Katıl", online = true) {
@@ -251,6 +254,17 @@ internal fun MainActivity.studentQueue() {
             }
         }
     }
+}
+
+private fun MainActivity.queueWaitEstimate(room: String) {
+    val estimate = state.optJSONObject("waitEstimates")?.optJSONObject(room)
+    val label = if (model.offline) "Şu anda bekleme süresi tahmin edilemiyor."
+    else when (estimate?.optString("kind")) {
+        "available" -> "Boş makine var"
+        "range" -> "Tahmini bekleme: ${estimate.optInt("min")}–${estimate.optInt("max")} dakika"
+        else -> "Şu anda bekleme süresi tahmin edilemiyor."
+    }
+    notice(label)
 }
 
 internal fun MainActivity.timerCard(label: String, target: Long, total: Long) {

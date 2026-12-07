@@ -1,6 +1,8 @@
 import { Buffer } from "node:buffer";
 import service from "../functions/service.js";
 import { firestoreStore } from "./firestore.mjs";
+import { drainPush, pushBatchSize, updatePush } from "./push.mjs";
+import { requestBudget } from "./request-budget.mjs";
 
 const { ServiceError, laundry, advanceDorms, deleteAccount } = service;
 const statusCodes = {
@@ -88,14 +90,16 @@ async function enrollmentIpKey(request, env, dormId) {
 
 export function createWorker(fetcher = fetch) {
   return {
-    async fetch(request, env) {
+    async fetch(request, env, ctx) {
+      const budget = requestBudget(fetcher);
+      const fetchRequest = budget.fetch;
       const path = new URL(request.url).pathname;
       if (request.method === "GET" && path === "/health") {
         return response({ ok: Boolean(env.FIRESTORE_SERVICE_ACCOUNT && env.FIREBASE_API_KEY && env.ENROLLMENT_IP_SECRET) });
       }
       if (request.method === "GET" && path === "/staff-dorms") {
         try {
-          const dorms = await firestoreStore(env, fetcher).listStaffDorms();
+          const dorms = await firestoreStore(env, fetchRequest).listStaffDorms();
           return Response.json({ result: { dorms: dorms.map(({ id, data }) => ({
             id, name: data.name, city: data.city, district: data.district,
           })) } }, { headers: { "Cache-Control": "public, max-age=300", "X-Content-Type-Options": "nosniff" } });
@@ -109,7 +113,7 @@ export function createWorker(fetcher = fetch) {
           const key = new Request(new URL("/kyk-catalog", request.url));
           const cached = await cache?.match(key);
           if (cached) return cached;
-          const [catalog, active] = await firestoreStore(env, fetcher)
+          const [catalog, active] = await firestoreStore(env, fetchRequest)
             .getMany(["kykPublicCatalog/current", "kykPublicCatalog/active"]);
           const ids = new Set(active?.dormIds || []);
           const dorms = (catalog?.dorms || []).map(({ id, name, city, district, officialEmail, legacyActive, enrollmentId }) => {
@@ -130,14 +134,26 @@ export function createWorker(fetcher = fetch) {
       try {
         const data = await readBody(request);
         phase = "AUTH";
-        const auth = await verifyAuth(request, env, fetcher);
+        const auth = await verifyAuth(request, env, fetchRequest);
         phase = "SERVICE";
-        const store = firestoreStore(env, fetcher);
+        const store = firestoreStore(env, fetchRequest);
+        if (path === "/laundry" && ["pushRegister", "pushUnregister"].includes(data?.action)) {
+          if (!await updatePush(store, auth, data)) throw new ServiceError("permission-denied", "Bildirim kaydı reddedildi.");
+          return response({ result: { ok: true } });
+        }
+        const onPush = env.FCM_SERVICE_ACCOUNT && ((_dormId, events) => {
+          if (budget.remaining < 21) return;
+          const sending = drainPush(store, env, fetchRequest, events.map(event => event.id)).catch(() => {
+            console.warn("Bildirim işlemi sonraki Cron turuna kaldı.");
+          });
+          if (ctx) ctx.waitUntil(sending);
+          else return sending;
+        });
         const ipKey = path === "/laundry" && data?.action === "enroll"
           ? await enrollmentIpKey(request, env, data.dormId) : undefined;
         const result = path === "/laundry"
-          ? await laundry(store, { auth, data, ipKey })
-          : await deleteAccount(store, { auth, data }, () => authCall(env, "delete", auth.idToken, fetcher));
+          ? await laundry(store, { auth, data, ipKey, onPush, persistPush: Boolean(onPush) })
+          : await deleteAccount(store, { auth, data }, () => authCall(env, "delete", auth.idToken, fetchRequest));
         return response({ result });
       } catch (error) {
         const diagnostic = error.diagnostic || phase;
@@ -150,7 +166,22 @@ export function createWorker(fetcher = fetch) {
       }
     },
     async scheduled(_event, env) {
-      await advanceDorms(firestoreStore(env, fetcher));
+      const total = requestBudget(fetcher);
+      const dormBudget = requestBudget(total.fetch, env.FCM_SERVICE_ACCOUNT ? 18 : 40);
+      const store = firestoreStore(env, dormBudget.fetch);
+      await advanceDorms(store, {
+        persistPush: Boolean(env.FCM_SERVICE_ACCOUNT),
+        canContinue: () => dormBudget.remaining >= 4,
+      }).catch(() => console.warn("Yurt zamanlayıcısı sonraki tura kaldı."));
+      if (env.FCM_SERVICE_ACCOUNT && total.remaining >= 21) {
+        const deliveryStore = firestoreStore(env, total.fetch);
+        try {
+          const due = await deliveryStore.listDuePush(Date.now(), pushBatchSize);
+          await drainPush(deliveryStore, env, total.fetch, due.map(item => item.id));
+        } catch {
+          console.warn("Bildirim zamanlayıcısı sonraki tura kaldı.");
+        }
+      }
     },
   };
 }

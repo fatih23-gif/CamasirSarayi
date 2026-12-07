@@ -1,0 +1,133 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { requestBudget } from "../worker/request-budget.mjs";
+import { firestoreStore } from "../worker/firestore.mjs";
+import { drainPush } from "../worker/push.mjs";
+import service from "./service.js";
+
+const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048,
+  privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
+const credential = (id) => JSON.stringify({
+  client_email: "test@example.invalid", private_key_id: id, private_key: privateKey, project_id: "test-project",
+});
+const env = { FIREBASE_PROJECT_ID: "test-project", FIRESTORE_SERVICE_ACCOUNT: credential("budget-db"),
+  FCM_SERVICE_ACCOUNT: credential("budget-fcm") };
+
+function memoryStore(entries = []) {
+  const docs = new Map(entries);
+  let tail = Promise.resolve();
+  return {
+    docs,
+    getMany: async paths => paths.map(path => structuredClone(docs.get(path))),
+    runTransaction(work) {
+      const current = tail.then(async () => {
+        const writes = new Map();
+        const read = path => structuredClone(docs.get(path));
+        const result = await work({
+          get: async path => read(path),
+          getMany: async paths => paths.map(read),
+          set: (path, value) => writes.set(path, value),
+          delete: path => writes.set(path, undefined),
+        });
+        for (const [path, value] of writes) {
+          if (value === undefined) docs.delete(path);
+          else docs.set(path, value);
+        }
+        return result;
+      });
+      tail = current.catch(() => {});
+      return current;
+    },
+  };
+}
+
+test("ortak bütçe, iki alt akış dahil en fazla 40 gerçek çağrı yapar", async () => {
+  let calls = 0;
+  const total = requestBudget(async (_url, options) => {
+    calls++;
+    assert.equal(options.redirect, "manual");
+  });
+  const scheduler = requestBudget(total.fetch, 18);
+  for (let i = 0; i < 18; i++) await scheduler.fetch("https://example.invalid/firestore");
+  await assert.rejects(scheduler.fetch("https://example.invalid/firestore"), /BUDGET/);
+  for (let i = 0; i < 22; i++) await total.fetch("https://example.invalid/fcm");
+  await assert.rejects(total.fetch("https://example.invalid/oauth"), /BUDGET/);
+  assert.equal(calls, 40);
+});
+
+test("OAuth, Firestore işlem tekrarı ve rollback aynı bütçeden sayılır", async () => {
+  const calls = [];
+  const budget = requestBudget(async url => {
+    calls.push(url);
+    if (url.includes("oauth2")) return Response.json({ access_token: "mock", expires_in: 3600 });
+    if (url.endsWith(":beginTransaction")) return Response.json({ transaction: "test-tx" });
+    if (url.endsWith(":commit")) return Response.json({ error: { status: "ABORTED" } }, { status: 409 });
+    return Response.json({});
+  }, 6);
+  const store = firestoreStore(env, budget.fetch);
+  await assert.rejects(store.runTransaction(tx => tx.set("dorms/sample", { active: true })), /BUDGET/);
+  assert.equal(calls.length, 6);
+  assert.equal(calls.filter(url => url.endsWith(":beginTransaction")).length, 2);
+  assert.equal(calls.filter(url => url.endsWith(":rollback")).length, 1);
+  assert.equal(calls.filter(url => url.includes("oauth2")).length, 1);
+});
+
+test("tur bütçesi bitince bekleyen yurtlar değişmeden kalır ve sonraki turlarda işlenir", async () => {
+  const now = Date.now();
+  const student = { status: "ACTIVE", role: "STUDENT" };
+  const rows = Array.from({ length: 19 }, (_, i) => ["dorms/d" + i, {
+    active: true, nextChangeAt: now - 1000 + i, members: { next: student },
+    rooms: [{ id: "room" }], queue: [{ uid: "next", room: "room" }], inbox: [],
+    machines: [{ id: "m", name: "Makine", status: "CLAIMED", room: "room", expires: now - 100 }],
+  }]);
+  const store = memoryStore(rows);
+  store.listDueDorms = async time => [...store.docs.entries()]
+    .filter(([path, data]) => path.startsWith("dorms/") && data.nextChangeAt <= time)
+    .sort((a, b) => a[1].nextChangeAt - b[1].nextChangeAt)
+    .slice(0, 16).map(([path]) => ({ id: path.split("/")[1] }));
+  for (let round = 0; round < 4; round++) {
+    let left = 5;
+    await service.advanceDorms(store, { persistPush: true, canContinue: () => left-- > 0 });
+    assert.equal(rows.filter(([path]) => store.docs.get(path).machines[0].uid === "next").length,
+      Math.min(19, (round + 1) * 5));
+  }
+  assert.equal([...store.docs.keys()].filter(path => path.startsWith("pushOutbox/")).length, 19);
+});
+
+test("eşzamanlı gönderenler aynı olayı kiralayamaz ve 429 sonrası olay aynı kimlikle korunur", async () => {
+  const now = Date.now();
+  const event = { id: "event", uid: "student", dormId: "dorm", kind: "claim", title: "Hak", body: "Makine",
+    at: now, dueAt: now, expires: now + 300000, attempts: 0 };
+  const path = "pushOutbox/event";
+  const store = memoryStore([[path, event], ["pushDevices/student", {
+    enabled: true, dormId: "dorm", installation: "test", token: "mock-device",
+  }]]);
+  const sent = [];
+  const fetcher = async (url, options) => {
+    if (url.includes("oauth2")) return Response.json({ access_token: "mock", expires_in: 3600 });
+    sent.push(JSON.parse(options.body).message.data.id);
+    return sent.length === 1 ? new Response(null, { status: 429, headers: { "Retry-After": "90" } }) : Response.json({});
+  };
+  await Promise.all([
+    drainPush(store, env, fetcher, ["event"], now),
+    drainPush(store, env, fetcher, ["event"], now),
+  ]);
+  assert.deepEqual(sent, ["event"]);
+  assert.equal(store.docs.get(path).attempts, 1);
+  const retryAt = store.docs.get(path).dueAt;
+  assert.ok(retryAt >= now + 90000);
+  await drainPush(store, env, fetcher, ["event"], retryAt - 1);
+  assert.deepEqual(sent, ["event"]);
+  await drainPush(store, env, fetcher, ["event"], retryAt);
+  assert.deepEqual(sent, ["event", "event"]);
+  assert.equal(store.docs.has(path), false);
+});
+
+test("süresi geçmiş hak FCM'ye gönderilmez, eski kayıt sonraki işleri engellemez", async () => {
+  const now = Date.now();
+  const path = "pushOutbox/late";
+  const store = memoryStore([[path, { id: "late", dueAt: now - 100, expires: now - 1 }]]);
+  await drainPush(store, env, () => assert.fail("FCM called"), ["late"], now);
+  assert.equal(store.docs.has(path), false);
+});
