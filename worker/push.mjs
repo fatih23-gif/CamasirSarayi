@@ -57,9 +57,16 @@ export async function sendPush(store, env, fetcher, dormId, events, retryTimes =
           } }),
         });
         if (result.ok) delivered.add(event.id);
-        else if (result.status === 404) {
+        else if ([400, 403, 404].includes(result.status)) {
           const error = await result.json().catch(() => null);
-          if (error?.error?.details?.some(detail => detail.errorCode === "UNREGISTERED")) delivered.add(event.id);
+          const fcmError = error?.error?.details?.find(detail =>
+            detail["@type"] === "type.googleapis.com/google.firebase.fcm.v1.FcmError");
+          if ((result.status === 400 && error?.error?.status === "INVALID_ARGUMENT") ||
+              (result.status === 404 && fcmError?.errorCode === "UNREGISTERED") ||
+              (result.status === 403 && fcmError?.errorCode === "SENDER_ID_MISMATCH")) {
+            // This event cannot be sent as-is. Leave the device registration intact.
+            delivered.add(event.id);
+          }
         }
         if (!result.ok) {
           const retryAfter = result.headers.get("Retry-After");

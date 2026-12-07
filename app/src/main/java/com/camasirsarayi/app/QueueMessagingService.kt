@@ -6,6 +6,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -17,8 +19,6 @@ import java.util.UUID
 internal class QueuePush(private val context: Context, private val repo: LaundryRepository) {
     private val prefs = context.getSharedPreferences("queue_push", Context.MODE_PRIVATE)
     private val account get() = repo.auth?.currentUser?.uid
-    private var registration = ""
-    private var registering = false
     var near: Boolean
         get() = account?.let { prefs.getBoolean("near_" + it, false) } ?: false
         set(value) {
@@ -42,34 +42,70 @@ internal class QueuePush(private val context: Context, private val repo: Laundry
     } else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + context.packageName))
 
     fun sync(refreshedToken: String? = null) {
+        // Activity and messaging-service calls share one main-thread registration.
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { sync(refreshedToken) }
+            return
+        }
         val uid = account ?: return
         val dormId = repo.dormId
-        if (!BuildConfig.LAUNDRY_WORKER_URL.startsWith("https://") || dormId.isBlank() || !allowed() || registering) return
+        if (!BuildConfig.LAUNDRY_WORKER_URL.startsWith("https://") || dormId.isBlank() || !allowed()) return
         val installation = installation()
+        val matchesSession = {
+            account == uid && repo.dormId == dormId && installation == prefs.getString("installation", null)
+        }
+        val scope = "$uid/$dormId/$installation/$near"
+        if (inFlightScope != null) {
+            if (refreshedToken != null || inFlightScope != scope && pendingScope != scope) {
+                pendingScope = scope
+                pendingSync = { if (matchesSession()) sync(refreshedToken) }
+            }
+            return
+        }
+        inFlightScope = scope
+        val finish = {
+            inFlightScope = null
+            val next = pendingSync
+            pendingSync = null
+            pendingScope = null
+            next?.invoke()
+            Unit
+        }
         val send: (String) -> Unit = send@{ token ->
-            if (account != uid || repo.dormId != dormId || installation != prefs.getString("installation", null)) return@send
+            if (!matchesSession() || !allowed()) {
+                finish()
+                return@send
+            }
             val wantsNear = near
             val key = "$uid/$dormId/$installation/$token/$wantsNear"
-            if (key == registration) return@send
-            registering = true
+            if (key == registration) {
+                finish()
+                return@send
+            }
             repo.call("pushRegister", mapOf("installation" to installation, "token" to token, "near" to wantsNear)) {
-                registering = false
-                if (it.isSuccess && account == uid && prefs.getString("installation", null) == installation) {
+                if (it.isSuccess && matchesSession()) {
                     registration = key
                     prefs.edit().putString("bound", uid).apply()
-                    if (near != wantsNear) sync()
                 }
+                finish()
             }
         }
         if (refreshedToken != null) send(refreshedToken)
-        else FirebaseMessaging.getInstance().token.addOnSuccessListener { send(it) }
+        else FirebaseMessaging.getInstance().token
+            .addOnSuccessListener { send(it) }
+            .addOnFailureListener { finish() }
+            .addOnCanceledListener { finish() }
     }
 
     fun signOut() {
         val id = prefs.getString("installation", null)
-        prefs.edit().remove("bound").remove("installation").apply()
+        synchronized(notificationLock) {
+            prefs.edit().remove("bound").remove("installation").apply()
+            context.getSystemService(NotificationManager::class.java).cancelAll()
+        }
         registration = ""
-        context.getSystemService(NotificationManager::class.java).cancelAll()
+        pendingScope = null
+        pendingSync = null
         if (id != null && repo.dormId.isNotBlank() && BuildConfig.LAUNDRY_WORKER_URL.isNotBlank()) {
             repo.call("pushUnregister", mapOf("installation" to id)) {}
         }
@@ -82,14 +118,25 @@ internal class QueuePush(private val context: Context, private val repo: Laundry
             (data["expires"]?.toLongOrNull() ?: 0L) > System.currentTimeMillis()
     }
 
-    fun firstDelivery(id: String): Boolean {
+    fun postOnce(id: String, post: () -> Boolean): Boolean = synchronized(notificationLock) {
         val recent = prefs.getString("recent_deliveries", "").orEmpty().split(',').filter { it.isNotEmpty() }
-        if (id in recent) return false
+        if (id in recent) return@synchronized false
+        try {
+            if (!post()) return@synchronized false
+        } catch (_: SecurityException) {
+            return@synchronized false
+        }
         prefs.edit().putString("recent_deliveries", (recent + id).takeLast(100).joinToString(",")).apply()
-        return true
+        true
     }
 
     companion object {
+        private val mainHandler = Handler(Looper.getMainLooper())
+        private val notificationLock = Any()
+        private var registration = ""
+        private var inFlightScope: String? = null
+        private var pendingScope: String? = null
+        private var pendingSync: (() -> Unit)? = null
         const val CHANNEL = "laundry_queue"
         fun createChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= 26) {
@@ -112,7 +159,7 @@ class QueueMessagingService : FirebaseMessagingService() {
         val kind = payload["kind"] ?: return
         if (kind !in setOf("queue", "claim", "near", "unloaded")) return
         val push = QueuePush(this, LaundryRepository(this))
-        if (!push.accepts(payload) || !push.allowed() || !push.firstDelivery(id)) return
+        if (!push.accepts(payload) || !push.allowed()) return
         QueuePush.createChannel(this)
         val open = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -131,10 +178,10 @@ class QueueMessagingService : FirebaseMessagingService() {
             .setTimeoutAfter((payload["expires"]?.toLongOrNull()?.minus(System.currentTimeMillis()) ?: 1L).coerceAtLeast(1L))
             .setAutoCancel(true)
             .build()
-        try {
+        push.postOnce(id) {
+            if (!push.accepts(payload) || !push.allowed()) return@postOnce false
             getSystemService(NotificationManager::class.java).notify(id, 1, notification)
-        } catch (_: SecurityException) {
-            // Permission can change between the check and posting.
+            true
         }
     }
 }

@@ -124,8 +124,56 @@ test("eşzamanlı gönderenler aynı olayı kiralayamaz ve 429 sonrası olay ayn
   assert.equal(store.docs.has(path), false);
 });
 
-test("süresi geçmiş hak FCM'ye gönderilmez, eski kayıt sonraki işleri engellemez", async () => {
+test("kalıcı FCM hatası tekrar edilmez ve diğer cihazın gönderimi tamamlanır", async () => {
   const now = Date.now();
+  const ids = ["bad", "mismatch", "good", "temporary"];
+  const store = memoryStore(ids.flatMap(id => [
+    ["pushOutbox/" + id, { id, uid: id, dormId: "dorm", kind: "queue", title: "Test", body: "Test",
+      at: now, dueAt: now, expires: now + 300000, attempts: 0 }],
+    ["pushDevices/" + id, { enabled: true, dormId: "dorm", installation: id, token: id }],
+  ]));
+  const sent = [];
+  const fetcher = async (url, options) => {
+    if (url.includes("oauth2")) return Response.json({ access_token: "mock", expires_in: 3600 });
+    const { token } = JSON.parse(options.body).message;
+    sent.push(token);
+    if (token === "bad") return Response.json({ error: { status: "INVALID_ARGUMENT" } }, { status: 400 });
+if (token === "mismatch") {
+  return Response.json({
+    error: {
+      status: "PERMISSION_DENIED",
+      details: [{
+        "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError",
+        errorCode: "SENDER_ID_MISMATCH",
+      }],
+    },
+  }, { status: 403 });
+}
+    if (token === "temporary") return new Response(null, { status: 503 });
+    return Response.json({});
+  };
+  await drainPush(store, env, fetcher, ids, now);
+const actual = {
+  badQueued: store.docs.has("pushOutbox/bad"),
+  mismatchQueued: store.docs.has("pushOutbox/mismatch"),
+  goodQueued: store.docs.has("pushOutbox/good"),
+  temporaryQueued: store.docs.has("pushOutbox/temporary"),
+  sent,
+};
+
+assert.deepEqual(actual, {
+  badQueued: false,
+  mismatchQueued: false,
+  goodQueued: false,
+  temporaryQueued: true,
+  sent: ids,
+});
+
+assert.equal(store.docs.get("pushDevices/bad").token, "bad");
+assert.equal(store.docs.get("pushDevices/mismatch").token, "mismatch");
+});
+
+test("süresi geçmiş hak FCM'ye gönderilmez, eski kayıt sonraki işleri engellemez", async () => {  const now = Date.now();
   const path = "pushOutbox/late";
   const store = memoryStore([[path, { id: "late", dueAt: now - 100, expires: now - 1 }]]);
   await drainPush(store, env, () => assert.fail("FCM called"), ["late"], now);
