@@ -98,7 +98,7 @@ function snapshot(state, uid, now) {
     now, dorm: state.name, member,
     ...(fullAdmin ? { joinCode: state.joinCode || "" } : {}),
     rooms: active ? state.rooms : [],
-    machines: active ? state.machines.map(({ uid: owner, durationUpdates, ...machine }) => ({
+    machines: active ? state.machines.filter(item => item.lifecycle !== "ARCHIVED").map(({ uid: owner, durationUpdates, ...machine }) => ({
       ...machine, mine: owner === uid, owner: fullAdmin ? owner : "",
     })) : [],
     queue: active && !member.staffScope ? state.queue.map(({ uid: student, ...entry }) => ({

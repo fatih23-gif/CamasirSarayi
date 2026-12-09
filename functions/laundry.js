@@ -49,6 +49,16 @@ function advance(state, now) {
 function release(machine) {
   Object.assign(machine, { status: "AVAILABLE", uid: "", claimId: "", issuedAt: 0, expires: 0, end: 0, start: 0, minutes: 0, durationUpdates: [] });
 }
+function finishUnload(state, machine, now) {
+  state.history.unshift({ uid: machine.uid, machineId: machine.id, name: machine.name, minutes: machine.minutes, at: now, updates: machine.durationUpdates || [] });
+  notify(state, machine.uid, "Makinen boşaldı", machine.name + " boşaltıldı.", now, "unloaded", machine.id);
+  release(machine);
+}
+function protectWaitingRoom(state, machine, message) {
+  requireRule(!state.queue.some(entry => entry.room === machine.room) ||
+    state.machines.some(item => item !== machine && item.room === machine.room &&
+      ["AVAILABLE", "CLAIMED", "RUNNING", "AWAITING_UNLOAD"].includes(item.status)), message);
+}
 function clean(value, max) {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
@@ -71,6 +81,7 @@ function change(state, uid, action, args, now, joinCode) {
   switch (action) {
     case "join": {
       requireRule(!admin && !own && !state.queue.some(item => item.uid === uid), "Zaten sıran, hakkın veya yıkaman var.");
+      requireRule(!args.id || (machine && !machine.lifecycle), "Makine kullanıma açık değil.");
       const room = machine?.room || args.room;
       requireRule(state.rooms.some(item => item.id === room), "Çamaşırhane bulunamadı.");
       state.queue.push({ uid, room, at: now, preferred: machine?.id || "" });
@@ -104,10 +115,41 @@ function change(state, uid, action, args, now, joinCode) {
     }
     case "unload":
       requireRule(machine?.status === "AWAITING_UNLOAD" && !admin && machine.uid === uid, "Bu yıkamayı kapatamazsın.");
-      state.history.unshift({ uid: machine.uid, machineId: machine.id, name: machine.name, minutes: machine.minutes, at: now, updates: machine.durationUpdates || [] });
-      notify(state, uid, "Makinen boşaldı", machine.name + " boşaltıldı.", now, "unloaded", machine.id);
-      release(machine);
+      finishUnload(state, machine, now);
       break;
+    case "machineOperation": {
+      requireRule(admin && !member.staffScope, "Yönetici yetkisi gerekiyor.");
+      requireRule(machine && machine.lifecycle !== "ARCHIVED", "Makine bulunamadı.");
+      if (args.operation === "unload") {
+        requireRule(machine.status === "AWAITING_UNLOAD" && machine.uid &&
+          Number.isSafeInteger(args.start) && args.start > 0 && machine.start === args.start &&
+          (machine.claimId || "") === args.claimId, "Boşaltma kaydı değişti. Makine durumunu yenile.");
+        finishUnload(state, machine, now);
+        audit("Yönetici boşaltmayı onayladı.");
+        break;
+      }
+      requireRule(!machine.uid && ["AVAILABLE", "OUT_OF_SERVICE"].includes(machine.status),
+        "Aktif kullanım hakkı, yıkama veya boşaltma bekleyen makine değiştirilemez.");
+      const current = machine.lifecycle || "";
+      requireRule(args.expectedLifecycle === current && args.expectedStatus === machine.status,
+        "Makine durumu değişti. Listeyi yenile.");
+      const transitions = { maintenance: "MAINTENANCE", deactivate: "INACTIVE", archive: "ARCHIVED" };
+      if (args.operation === "activate") {
+        requireRule(["MAINTENANCE", "INACTIVE"].includes(current), "Makine zaten kullanımda veya arızalı.");
+        delete machine.lifecycle;
+        release(machine);
+        audit("Makine tekrar kullanıma açıldı.");
+      } else {
+        requireRule(Object.hasOwn(transitions, args.operation) &&
+          (args.operation === "archive" || (args.operation === "deactivate" && current !== "INACTIVE") ||
+            (args.operation === "maintenance" && !current)), "Bu işlem mevcut durumda yapılamaz.");
+        protectWaitingRoom(state, machine, "Sıra bekleyen çamaşırhanenin son kullanılabilir makinesi kapatılamaz.");
+        machine.lifecycle = transitions[args.operation];
+        machine.status = "OUT_OF_SERVICE";
+        audit("Makine işlemi: " + machine.lifecycle);
+      }
+      break;
+    }
     case "report": {
       const description = clean(args.description, 500);
       requireRule(!state.faults.some(item => item.uid === uid && item.at > now - minute), "Yeniden arıza bildirmek için 1 dakika bekle.");
@@ -125,6 +167,7 @@ function change(state, uid, action, args, now, joinCode) {
     case "machine": {
       requireRule(admin, "Yönetici yetkisi gerekiyor.");
       requireRule(!args.id || machine, "Düzenlenecek makine bulunamadı.");
+      requireRule(machine?.lifecycle !== "ARCHIVED", "Arşivlenen makine düzenlenemez.");
       const name = clean(args.name, 60);
       requireRule(name && Number.isInteger(args.number) && args.number > 0 && args.number <= 9999, "Makine adı ve geçerli numara gir.");
       const roomName = typeof args.roomName === "string" ? args.roomName.trim().replace(/\s+/g, " ") : "";
@@ -135,15 +178,19 @@ function change(state, uid, action, args, now, joinCode) {
         : state.rooms.find(room => room.id === args.room);
       requireRule(roomName || existingRoom, "Geçerli bir çamaşırhane adı gir.");
       const room = existingRoom || { id: randomUUID(), name: roomName };
-      requireRule(!state.machines.some(item => item !== machine && item.room === room.id && item.number === args.number), "Makine numarası bu çamaşırhanede zaten kullanılıyor.");
+      const numberChanged = !machine || machine.number !== args.number;
+      requireRule(!numberChanged || !state.machines.some(item => item !== machine &&
+        item.lifecycle !== "ARCHIVED" && item.number === args.number), "Makine numarası bu yurtta zaten kullanılıyor.");
+      requireRule(!state.machines.some(item => item !== machine && item.lifecycle !== "ARCHIVED" &&
+        item.room === room.id && item.number === args.number), "Makine numarası bu çamaşırhanede zaten kullanılıyor.");
       if (machine && ["CLAIMED", "RUNNING", "AWAITING_UNLOAD"].includes(machine.status)) {
         requireRule(args.status === machine.status && room.id === machine.room, "Kullanım hakkı veya yıkama aktifken durum ve salon değiştirilemez.");
       } else {
         requireRule(["AVAILABLE", "OUT_OF_SERVICE"].includes(args.status), "Geçersiz makine durumu.");
+        requireRule(!machine?.lifecycle || args.status === machine.status, "Makineyi açmak için Makine İşlemleri bölümünü kullan.");
       }
-      if (machine && room.id !== machine.room && state.queue.some(entry => entry.room === machine.room)
-          && !state.machines.some(item => item !== machine && item.room === machine.room)) {
-        throw new Error("Sıra bekleyen çamaşırhanenin son makinesi taşınamaz.");
+      if (machine && (room.id !== machine.room || (machine.status === "AVAILABLE" && args.status === "OUT_OF_SERVICE"))) {
+        protectWaitingRoom(state, machine, "Sıra bekleyen çamaşırhanenin son makinesi taşınamaz veya kapatılamaz.");
       }
       if (!existingRoom) state.rooms.push(room);
       const item = machine || { id: randomUUID(), uid: "", start: 0, end: 0, expires: 0, minutes: 0 };

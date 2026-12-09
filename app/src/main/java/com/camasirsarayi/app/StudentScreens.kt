@@ -48,8 +48,9 @@ internal fun MainActivity.openMachine(machine: JSONObject, page: String = if (ad
 }
 internal fun MainActivity.machineRow(machine: JSONObject): Row {
     val status = machine.optString("status")
+    val label = if (admin) managedMachineLabel(managedMachineStatus(machine)) else statusName(status)
     return Row(machine.optString("name"), machineSummary(machine), R.drawable.ic_machine,
-        statusName(status), statusColor(status)) { openMachine(machine) }
+        label, statusColor(status)) { openMachine(machine) }
 }
 
 internal fun MainActivity.home() {
@@ -137,7 +138,11 @@ internal fun MainActivity.machineList() {
     if (model.offline) notice("Çevrimdışısın\nBu bilgiler eski olabilir.", pink)
     roomPicker { render() }
     val search = field("Makine ara")
-    val statuses = listOf("", "AVAILABLE", "RUNNING", "AWAITING_UNLOAD", "OUT_OF_SERVICE", "CLAIMED")
+    val baseStatuses = listOf("", "AVAILABLE", "RUNNING", "AWAITING_UNLOAD", "OUT_OF_SERVICE", "CLAIMED")
+    val statuses = if (admin) baseStatuses + listOf("MAINTENANCE", "INACTIVE") else baseStatuses
+    fun label(status: String) = if (status.isBlank()) "Tümü" else if (admin) managedMachineLabel(status) else statusName(status)
+    fun matches(machine: JSONObject, status: String) =
+        status.isBlank() || status == if (admin) managedMachineStatus(machine) else machine.optString("status")
     val filter = LinearLayout(this)
     add(ui.content, filter)
     val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -149,9 +154,8 @@ internal fun MainActivity.machineList() {
         val quick = (if (admin) listOf("", "AVAILABLE", "OUT_OF_SERVICE") else listOf("", "AVAILABLE", "RUNNING"))
             .let { if (selectedStatus in it) it else it.take(2) + selectedStatus }
         for (status in quick) {
-            val count = candidates.count { status.isBlank() || it.optString("status") == status }
-            val label = if (status.isBlank()) "Tümü" else statusName(status)
-            filter.addView(text("${label} (${count})", 12, if (status == selectedStatus) Color.WHITE else navyTitle).apply {
+            val count = candidates.count { matches(it, status) }
+            filter.addView(text("${label(status)} (${count})", 12, if (status == selectedStatus) Color.WHITE else navyTitle).apply {
                 minHeight = dp(48)
                 gravity = Gravity.CENTER
                 background = rounded(if (status == selectedStatus) navy else lightSlate, dp(18).toFloat())
@@ -164,15 +168,16 @@ internal fun MainActivity.machineList() {
             minHeight = dp(48)
             contentDescription = "Tüm durum filtreleri"
             setOnClickListener {
-                choose("Duruma göre filtrele", statuses.map { if (it.isBlank()) "Tümü" else statusName(it) }) {
+                choose("Duruma göre filtrele", statuses.map(::label)) {
                     model.filter = statuses[it]
                     reload()
                 }
             }
         }, LinearLayout.LayoutParams(dp(48), -2))
         list.removeAllViews()
-        rows(candidates.filter { model.filter.isBlank() || it.optString("status") == model.filter }
-            .filter { it.optString("name").contains(search.text.toString().trim(), true) }
+        val query = search.text.toString().trim()
+        rows(candidates.filter { matches(it, model.filter) }
+            .filter { it.optString("name").contains(query, true) || admin && it.optString("number").contains(query) }
             .map(::machineRow), list,
             if (candidates.isEmpty()) "Bu çamaşırhanede henüz makine yok."
             else "Arama veya filtreye uygun makine yok.")

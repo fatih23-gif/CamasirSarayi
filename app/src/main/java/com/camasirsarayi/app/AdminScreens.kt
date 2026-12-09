@@ -5,6 +5,17 @@ import android.content.ClipboardManager
 import android.os.PersistableBundle
 import android.graphics.Color
 import android.widget.LinearLayout
+import org.json.JSONObject
+
+internal fun managedMachineStatus(machine: JSONObject): String =
+    machine.optString("lifecycle").ifBlank { machine.optString("status") }
+
+internal fun managedMachineLabel(status: String): String = when (status) {
+    "AWAITING_UNLOAD" -> "Boşaltılmayı bekliyor"
+    "MAINTENANCE" -> "Bakımda"
+    "INACTIVE" -> "Pasif"
+    else -> statusName(status)
+}
 
 internal fun MainActivity.machineForm() {
     val machine = selected
@@ -18,7 +29,9 @@ internal fun MainActivity.machineForm() {
     var status = previous
     if (previous in listOf("CLAIMED", "RUNNING", "AWAITING_UNLOAD")) {
         room.isEnabled = false
-        notice("Makine durumu: " + statusName(previous))
+        notice("Makine durumu: " + managedMachineLabel(previous))
+    } else if (machine != null && machine.optString("lifecycle").isNotBlank()) {
+        notice("Makine durumu: " + managedMachineLabel(managedMachineStatus(machine)))
     } else {
         val options = listOf("AVAILABLE", "OUT_OF_SERVICE")
         val statusLabel = text(statusName(status), 15)
@@ -40,6 +53,43 @@ internal fun MainActivity.machineForm() {
             route("machines", true)
         }
     }
+    if (machine != null && !operationsStaff) machineOperations(machine)
+}
+
+private fun MainActivity.machineOperations(machine: JSONObject) {
+    val status = machine.optString("status")
+    val lifecycle = machine.optString("lifecycle")
+    if (status in setOf("CLAIMED", "RUNNING")) return
+    heading("Makine İşlemleri")
+
+    fun operation(label: String, key: String, description: String, destructive: Boolean = false) {
+        val control = button(label, if (destructive) pink else lightSlate, if (destructive) Color.rgb(160, 30, 48) else navyTitle,
+            online = true) {
+            if (model.busy) return@button
+            confirm(label, description) {
+                request("machineOperation", mapOf(
+                    "id" to machine.optString("id"), "operation" to key,
+                    "expectedStatus" to status, "expectedLifecycle" to lifecycle,
+                    "start" to machine.optLong("start"), "claimId" to machine.optString("claimId")
+                )) { if (key == "archive") route("machines", true) else render() }
+            }
+        }
+        if (destructive) {
+            control.setIconResource(android.R.drawable.ic_menu_delete)
+            control.iconTint = android.content.res.ColorStateList.valueOf(Color.rgb(160, 30, 48))
+        }
+    }
+
+    if (status == "AWAITING_UNLOAD") {
+        operation("Boşaltmayı Onayla", "unload",
+            "Makinenin içerisindeki çamaşırların tamamen alındığından emin misiniz? Bu işlemi onayladığınızda mevcut kullanım tamamlanacak ve varsa sıradaki öğrenciye kullanım hakkı verilecektir.")
+        return
+    }
+    if (lifecycle.isBlank()) operation("Bakıma Al", "maintenance", "Makine bakım tamamlanana kadar kullanıma kapatılacak.")
+    if (lifecycle == "MAINTENANCE") operation("Bakımı Tamamla", "activate", "Makine yeniden kullanıma açılacak.")
+    if (lifecycle != "INACTIVE") operation("Pasife Al", "deactivate", "Makine yeniden etkinleştirilene kadar kullanıma kapatılacak.")
+    if (lifecycle == "INACTIVE") operation("Tekrar Aktif Et", "activate", "Makine yeniden kullanıma açılacak.")
+    operation("Makineyi Sil", "archive", "Makine listeden kaldırılacak ve geçmiş kullanım kayıtları korunacak.", destructive = true)
 }
 
 internal fun MainActivity.adminQueue() {

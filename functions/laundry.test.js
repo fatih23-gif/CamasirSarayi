@@ -112,13 +112,13 @@ test("yönetici sıraya, kullanım hakkına ve aktif üyeliğe müdahale edemez"
 
 test("elle yazılan çamaşırhane oluşturulur ve aynı ad yeniden kullanılır", () => {
   const state = fixture();
-  const machine = { name: "Makine", number: 1, status: "AVAILABLE" };
+  const machine = { name: "Makine", number: 2, status: "AVAILABLE" };
   run(state, "admin", "machine", { ...machine, roomName: "  Arka   Bina " });
   const room = state.rooms.find(item => item.name === "Arka Bina");
   assert.ok(room);
   assert.equal(state.machines[1].room, room.id);
   assert.throws(() => run(state, "admin", "machine", { ...machine, roomName: "ARKA BİNA" }), /zaten kullanılıyor/);
-  run(state, "admin", "machine", { ...machine, number: 2, roomName: "ARKA BİNA" });
+  run(state, "admin", "machine", { ...machine, number: 3, roomName: "ARKA BİNA" });
   assert.equal(state.machines[2].room, room.id);
   assert.equal(state.rooms.length, 3);
 });
@@ -205,4 +205,122 @@ test("ogrenci baska ogrencinin bildirimini degistiremez", () => {
 
   run(state, "first", "read", { id: item.id });
   assert.equal(item.read, true);
+});
+
+function machineOperation(state, operation, extra = {}, actor = "admin") {
+  const machine = state.machines[0];
+  run(state, actor, "machineOperation", {
+    id: machine.id, operation, expectedStatus: machine.status,
+    expectedLifecycle: machine.lifecycle || "", ...extra,
+  });
+}
+
+test("yurt genelinde numara çakışmaz ve eski düzenleme isteği çalışır", () => {
+  const state = fixture();
+  const edit = { id: "1", name: "Yeni Ad", number: 1, status: "AVAILABLE", room: "main" };
+  run(state, "admin", "machine", edit);
+  assert.equal(state.machines[0].name, "Yeni Ad");
+  assert.throws(() => run(state, "admin", "machine", { ...edit, id: "", room: "other" }), /bu yurtta/);
+});
+
+test("bakım, pasif, açma ve arşiv işlemleri kullanım geçmişini korur", () => {
+  const state = fixture();
+  state.history.push({ machineId: "1", minutes: 30 });
+  for (const [operation, expected] of [
+    ["maintenance", "MAINTENANCE"], ["activate", undefined],
+    ["deactivate", "INACTIVE"], ["activate", undefined], ["archive", "ARCHIVED"],
+  ]) {
+    machineOperation(state, operation);
+    assert.equal(state.machines[0].lifecycle, expected);
+    assert.equal(state.machines[0].status, expected ? "OUT_OF_SERVICE" : "AVAILABLE");
+  }
+  assert.deepEqual(state.history, [{ machineId: "1", minutes: 30 }]);
+  assert.throws(() => machineOperation(state, "activate"), /bulunamadı/);
+});
+
+test("çalışan, hak ayrılmış ve boşaltma bekleyen makineler kapatılamaz", () => {
+  for (const status of ["RUNNING", "CLAIMED", "AWAITING_UNLOAD"]) {
+    const state = fixture(status);
+    Object.assign(state.machines[0], { end: now + minute, expires: now + minute, uid: "first" });
+    for (const operation of ["archive", "maintenance", "deactivate"]) {
+      assert.throws(() => machineOperation(state, operation), /Aktif kullanım/);
+    }
+  }
+});
+
+test("bekleyen salonun son uygun makinesi kapatılamaz ve öğrenci yönetemez", () => {
+  const state = fixture("OUT_OF_SERVICE");
+  state.queue.push({ uid: "first", room: "main" });
+  assert.throws(() => machineOperation(state, "archive"), /son kullanılabilir/);
+  assert.throws(() => machineOperation(state, "archive", {}, "second"), /Yönetici yetkisi/);
+  assert.throws(() => machineOperation(state, "archive", { id: "other-dorm-machine" }), /bulunamadı/);
+});
+
+test("iki onay sıralamasında aynı yıkama yalnız bir kez kapanır, FIFO ve bildirim korunur", () => {
+  for (const adminFirst of [true, false]) {
+    const state = fixture("AWAITING_UNLOAD");
+    const machine = state.machines[0];
+    Object.assign(machine, { uid: "first", claimId: "wash-1", start: now - minute, minutes: 1 });
+    state.queue.push({ uid: "second", room: "main" }, { uid: "third", room: "main" });
+    const admin = () => machineOperation(state, "unload", { start: now - minute, claimId: "wash-1" });
+    const student = () => run(state, "first", "unload", { id: "1" });
+    (adminFirst ? admin : student)();
+    assert.throws(adminFirst ? student : admin);
+    assert.equal(state.history.length, 1);
+    assert.equal(machine.uid, "second");
+    assert.equal(machine.status, "CLAIMED");
+    assert.equal(machine.expires, now + 5 * minute);
+    assert.deepEqual(state.queue.map(item => item.uid), ["third"]);
+    assert.deepEqual(state.inbox.map(({ uid, kind }) => [uid, kind]), [["second", "claim"], ["first", "unloaded"]]);
+    assert.equal(state.audit.length, adminFirst ? 1 : 0);
+  }
+});
+
+test("eski yıkama onayı yeni yıkamaya uygulanmaz, sıra yoksa makine boşalır", () => {
+  const state = fixture("AWAITING_UNLOAD");
+  const machine = state.machines[0];
+  Object.assign(machine, { uid: "first", claimId: "wash-2", start: now - minute, minutes: 1 });
+  assert.throws(() => machineOperation(state, "unload", { start: now - minute, claimId: "wash-1" }), /değişti/);
+  machineOperation(state, "unload", { start: now - minute, claimId: "wash-2" });
+  assert.equal(machine.status, "AVAILABLE");
+  assert.equal(machine.uid, "");
+});
+
+test("yerel transaction kuyruğunda eşzamanlı öğrenci ve yönetici onayı bir kez işlenir", async () => {
+  const { laundry } = require("./service");
+  const state = fixture("AWAITING_UNLOAD");
+  state.active = true;
+  Object.assign(state.machines[0], { uid: "first", claimId: "wash", start: now, minutes: 1 });
+  state.queue.push({ uid: "second", room: "main" });
+  const docs = new Map([["dorms/test", state], ["dorms/foreign", { ...fixture(), active: true, members: {} }]]);
+  let lock = Promise.resolve();
+  const db = { runTransaction(work) {
+    const operation = lock.then(async () => {
+      const updates = new Map();
+      const result = await work({
+        get: async path => structuredClone(docs.get(path)),
+        set: (path, value) => updates.set(path, value),
+      });
+      for (const [path, value] of updates) docs.set(path, value);
+      return result;
+    });
+    lock = operation.catch(() => {});
+    return operation;
+  } };
+  const sent = [];
+  const act = (uid, action, args, dormId = "test") => laundry(db, {
+    auth: { uid, token: { email_verified: true } },
+    data: { dormId, action, id: "1", ...args },
+    onPush: (_, events) => sent.push(...events.map(({ uid, kind }) => [uid, kind])),
+  });
+  await assert.rejects(act("admin", "machineOperation", { operation: "archive" }, "foreign"), { code: "permission-denied" });
+  const results = await Promise.allSettled([
+    act("admin", "machineOperation", { operation: "unload", start: now, claimId: "wash" }),
+    act("first", "unload", {}),
+  ]);
+  assert.deepEqual(results.map(item => item.status), ["fulfilled", "rejected"]);
+  assert.equal(docs.get("dorms/test").history.length, 1);
+  assert.equal(docs.get("dorms/test").machines[0].uid, "second");
+  assert.equal(docs.get("dorms/foreign").history.length, 0);
+  assert.deepEqual(sent.sort(), [["first", "unloaded"], ["second", "claim"]]);
 });
