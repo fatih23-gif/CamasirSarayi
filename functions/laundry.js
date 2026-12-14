@@ -1,20 +1,24 @@
 const { randomInt, randomUUID } = require("node:crypto");
 
 const minute = 60000;
+function unloadReminderAt(machine) {
+  return machine.status === "AWAITING_UNLOAD" && !machine.unloadRemindedAt &&
+    machine.uid && Number.isFinite(machine.end) && machine.end > 0 ? machine.end + 10 * minute : 0;
+}
 function requireRule(condition, message) {
   if (!condition) throw new Error(message);
 }
 function notify(state, uid, title, body, now, kind = "", machineId = "") {
   state.inbox.unshift({ id: randomUUID(), uid, title, body, at: now, read: false, kind, machineId });
 }
-function notifyManagers(state, title, body, now, kind) {
+function notifyManagers(state, title, body, now, kind, machineId = "") {
   for (const [uid, member] of Object.entries(state.members)) {
     if (member.role === "ADMIN" && member.status === "ACTIVE" && (!member.staffScope || kind === "fault-report")) {
-      notify(state, uid, title, body, now, kind);
+      notify(state, uid, title, body, now, kind, machineId);
     }
   }
 }
-function advance(state, now) {
+function advance(state, now, reminderAllowed = () => false) {
   for (const machine of state.machines) {
     if (machine.status === "CLAIMED" && machine.expires <= now) {
       notify(state, machine.uid, "Sıra hakkın sona erdi", machine.name, now);
@@ -27,6 +31,19 @@ function advance(state, now) {
     if (machine.status === "RUNNING" && machine.end <= now) {
       machine.status = "AWAITING_UNLOAD";
       if (machine.uid) notify(state, machine.uid, "Yıkaman tamamlandı", machine.name + " · Çamaşırlarını al.", now, "wash-complete", machine.id);
+    }
+    const due = reminderAllowed(machine, machine.uid) ? unloadReminderAt(machine) : 0;
+    if (due && due <= now) {
+      machine.unloadRemindedAt = now;
+      notify(state, machine.uid, "Çamaşırların hazır",
+        machine.name + " · Sıradaki öğrencinin makineyi kullanabilmesi için lütfen makineyi boşalt.",
+        now, "unload-reminder", machine.id);
+      for (const [uid, member] of Object.entries(state.members)) {
+        if (member.role === "ADMIN" && member.status === "ACTIVE" && !member.staffScope && reminderAllowed(machine, uid)) {
+          notify(state, uid, "Boşaltma onayı bekleniyor",
+            machine.name + " · Makineyi fiziksel olarak kontrol et.", now, "unload-review", machine.id);
+        }
+      }
     }
   }
   state.queue = state.queue.filter(entry => state.members[entry.uid]?.status === "ACTIVE");
@@ -47,6 +64,7 @@ function advance(state, now) {
   }
 }
 function release(machine) {
+  delete machine.unloadRemindedAt;
   Object.assign(machine, { status: "AVAILABLE", uid: "", claimId: "", issuedAt: 0, expires: 0, end: 0, start: 0, minutes: 0, durationUpdates: [] });
 }
 function finishUnload(state, machine, now) {
@@ -238,4 +256,4 @@ function change(state, uid, action, args, now, joinCode) {
       throw new Error("Bilinmeyen işlem.");
   }
 }
-module.exports = { advance, change };
+module.exports = { advance, change, unloadReminderAt };

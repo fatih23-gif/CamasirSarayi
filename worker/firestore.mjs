@@ -94,10 +94,10 @@ export function firestoreStore(env, fetcher = fetch) {
     return payload;
   }
   const filter = (fieldPath, op, value) => ({ fieldFilter: { field: { fieldPath }, op, value: encodeValue(value) } });
-  async function list(where, transaction, limit, fields, collectionId = "dorms", orderField) {
+  async function list(where, transaction, limit, fields, collectionId = "dorms", orderField, startAt) {
     const rows = await request(":runQuery", {
       structuredQuery: {
-        from: [{ collectionId }], where, limit,
+        from: [{ collectionId }], where, limit, startAt,
         orderBy: orderField && [{ field: { fieldPath: orderField }, direction: "ASCENDING" }],
         select: fields && { fields: fields.map(fieldPath => ({ fieldPath })) },
       },
@@ -131,6 +131,11 @@ export function firestoreStore(env, fetcher = fetch) {
           },
           getMany: paths => getMany(paths, transaction),
           listDorms: activeOnly => listDorms(activeOnly, transaction),
+          async nextDormId(after) {
+            const cursor = after ? { values: [{ referenceValue: root + "/dorms/" + after }], before: false } : undefined;
+            const [item] = await list(undefined, transaction, 1, ["active"], "dorms", "__name__", cursor);
+            return item?.id;
+          },
           set: (path, data) => writes.push({ update: { name: root + "/" + path, fields: encodeFields(data) } }),
           delete: path => writes.push({ delete: root + "/" + path }),
         });

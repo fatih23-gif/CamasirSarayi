@@ -37,7 +37,8 @@ internal fun MainActivity.machineSummary(machine: JSONObject): String = when (ma
         if (end <= 0) "Kalan süre bilgisi alınamadı"
         else "${((end - now + 59999) / 60000).coerceAtLeast(0)} dk kaldı"
     }
-    "AWAITING_UNLOAD" -> "Boşaltılmayı bekliyor"
+    "AWAITING_UNLOAD" -> if (admin && machine.optLong("unloadRemindedAt") > 0)
+        "Yönetici onayı bekleniyor" else "Boşaltılmayı bekliyor"
     "OUT_OF_SERVICE" -> "Kullanım dışı"
     "CLAIMED" -> "Sıradaki öğrenciye ayrıldı"
     else -> ""
@@ -374,6 +375,7 @@ internal fun MainActivity.activeWash() {
     if (finished) {
         center("${machine.optString("name")} · ${machine.optInt("minutes")} dakika")
         notice("Boşaltılmayı bekliyor\nÇamaşırlar alınmadan makine boş görünmez.", amber)
+        if (machine.optLong("unloadRemindedAt") > 0) notice("Boşaltma hatırlatması oluşturuldu.", amber)
         button("Çamaşırlarımı Aldım", Color.rgb(17, 130, 100), online = true) { unload(machine) }
         notice("Onaydan sonra makine sıradaki öğrenciye sunulur.")
     } else {
@@ -454,7 +456,7 @@ internal fun MainActivity.notifications() {
             if (item.optBoolean("read")) "" else "Yeni") {
             val destination = when (item.optString("kind")) {
                 "queue", "claim" -> "queue"
-                "wash-complete" -> if (mine?.optString("status") == "AWAITING_UNLOAD" &&
+                "wash-complete", "unload-reminder" -> if (mine?.optString("status") == "AWAITING_UNLOAD" &&
                     mine?.optString("id") == item.optString("machineId")) "wash" else "history"
                 "member-request" -> if (admin) "members" else null
                 "fault-report" -> if (admin) "faults" else null

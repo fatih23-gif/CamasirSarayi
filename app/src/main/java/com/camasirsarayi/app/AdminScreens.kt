@@ -81,6 +81,11 @@ private fun MainActivity.machineOperations(machine: JSONObject) {
     }
 
     if (status == "AWAITING_UNLOAD") {
+        val end = machine.optLong("end")
+        val reminder = if (machine.optLong("unloadRemindedAt") > 0)
+            "\nHatırlatma oluşturuldu · Yönetici onayı bekleniyor." else ""
+        val elapsed = if (end > 0) " · ${((now - end).coerceAtLeast(0)) / 60_000} dk" else ""
+        notice("Boşaltma onayı bekleniyor$elapsed$reminder", amber)
         operation("Boşaltmayı Onayla", "unload",
             "Makinenin içerisindeki çamaşırların tamamen alındığından emin misiniz? Bu işlemi onayladığınızda mevcut kullanım tamamlanacak ve varsa sıradaki öğrenciye kullanım hakkı verilecektir.")
         return

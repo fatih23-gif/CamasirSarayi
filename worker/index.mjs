@@ -3,8 +3,9 @@ import service from "../functions/service.js";
 import { firestoreStore } from "./firestore.mjs";
 import { drainPush, pushBatchSize, updatePush } from "./push.mjs";
 import { requestBudget } from "./request-budget.mjs";
+import { configuredUnloadReminderScope } from "./unload-reminder-scope.mjs";
 
-const { ServiceError, laundry, advanceDorms, deleteAccount } = service;
+const { ServiceError, laundry, advanceDorms, indexLegacyUnloadStep, deleteAccount } = service;
 const statusCodes = {
   "invalid-argument": 400, unauthenticated: 401, "permission-denied": 403,
   "not-found": 404, "failed-precondition": 409, "resource-exhausted": 429, unavailable: 503,
@@ -152,7 +153,8 @@ export function createWorker(fetcher = fetch) {
         const ipKey = path === "/laundry" && data?.action === "enroll"
           ? await enrollmentIpKey(request, env, data.dormId) : undefined;
         const result = path === "/laundry"
-          ? await laundry(store, { auth, data, ipKey, onPush, persistPush: Boolean(onPush) })
+          ? await laundry(store, { auth, data, ipKey, onPush, persistPush: Boolean(onPush),
+            reminderScope: configuredUnloadReminderScope(env) })
           : await deleteAccount(store, { auth, data }, () => authCall(env, "delete", auth.idToken, fetchRequest));
         return response({ result });
       } catch (error) {
@@ -165,12 +167,14 @@ export function createWorker(fetcher = fetch) {
         return response({ error: { code: "unavailable", message: "Sunucu şu anda işlemi tamamlayamıyor. (" + diagnostic + ")" } }, 503);
       }
     },
-    async scheduled(_event, env) {
+    async scheduled(event, env) {
+      const reminderScope = configuredUnloadReminderScope(env);
       const total = requestBudget(fetcher);
       const dormBudget = requestBudget(total.fetch, env.FCM_SERVICE_ACCOUNT ? 18 : 40);
       const store = firestoreStore(env, dormBudget.fetch);
       await advanceDorms(store, {
         persistPush: Boolean(env.FCM_SERVICE_ACCOUNT),
+        reminderScope,
         canContinue: () => dormBudget.remaining >= 4,
       }).catch(() => console.warn("Yurt zamanlayıcısı sonraki tura kaldı."));
       if (env.FCM_SERVICE_ACCOUNT && total.remaining >= 21) {
@@ -181,6 +185,12 @@ export function createWorker(fetcher = fetch) {
         } catch {
           console.warn("Bildirim zamanlayıcısı sonraki tura kaldı.");
         }
+      }
+      // Throttle the one-time scan and the completed checkpoint lookup across cold starts.
+      const scheduledMinute = Math.floor((event?.scheduledTime ?? Date.now()) / 60_000);
+      if (reminderScope && env.FCM_SERVICE_ACCOUNT && scheduledMinute % 5 === 0 && total.remaining >= 7) {
+        const migrationStore = firestoreStore(env, requestBudget(total.fetch, 7).fetch);
+        await indexLegacyUnloadStep(migrationStore, reminderScope).catch(() => console.warn("Eski boşaltma kayıtlarının kontrolü sonraki tura kaldı."));
       }
     },
   };

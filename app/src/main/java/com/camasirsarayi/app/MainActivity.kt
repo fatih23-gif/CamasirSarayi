@@ -92,7 +92,12 @@ class MainActivity : AppCompatActivity() {
             if (current.optString("status") != "CLAIMED" || expires <= now ||
                 expires != payload["expires"]?.toLongOrNull()) return
         }
-        route(if (kind == "unloaded") "history" else "queue", true)
+        if (kind == "unload-reminder" && mine?.optString("status") != "AWAITING_UNLOAD") return
+        route(when (kind) {
+            "unloaded" -> "history"
+            "unload-reminder" -> "wash"
+            else -> "queue"
+        }, true)
     }
     private val timer = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {

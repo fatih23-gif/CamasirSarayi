@@ -1,0 +1,30 @@
+    case "machine": {
+      requireRule(admin, "Yönetici yetkisi gerekiyor.");
+      requireRule(!args.id || machine, "Düzenlenecek makine bulunamadı.");
+      const name = clean(args.name, 60);
+      requireRule(name && Number.isInteger(args.number) && args.number > 0 && args.number <= 9999, "Makine adı ve geçerli numara gir.");
+      const roomName = typeof args.roomName === "string" ? args.roomName.trim().replace(/\s+/g, " ") : "";
+      requireRule(roomName.length <= 80, "Çamaşırhane adı en çok 80 karakter olabilir.");
+      const roomKey = value => value.normalize("NFC").toLocaleLowerCase("tr-TR");
+      const existingRoom = roomName
+        ? state.rooms.find(room => roomKey(room.name) === roomKey(roomName))
+        : state.rooms.find(room => room.id === args.room);
+      requireRule(roomName || existingRoom, "Geçerli bir çamaşırhane adı gir.");
+      const room = existingRoom || { id: randomUUID(), name: roomName };
+      requireRule(!state.machines.some(item => item !== machine && item.room === room.id && item.number === args.number), "Makine numarası bu çamaşırhanede zaten kullanılıyor.");
+      if (machine && ["CLAIMED", "RUNNING", "AWAITING_UNLOAD"].includes(machine.status)) {
+        requireRule(args.status === machine.status && room.id === machine.room, "Kullanım hakkı veya yıkama aktifken durum ve salon değiştirilemez.");
+      } else {
+        requireRule(["AVAILABLE", "OUT_OF_SERVICE"].includes(args.status), "Geçersiz makine durumu.");
+      }
+      if (machine && room.id !== machine.room && state.queue.some(entry => entry.room === machine.room)
+          && !state.machines.some(item => item !== machine && item.room === machine.room)) {
+        throw new Error("Sıra bekleyen çamaşırhanenin son makinesi taşınamaz.");
+      }
+      if (!existingRoom) state.rooms.push(room);
+      const item = machine || { id: randomUUID(), uid: "", start: 0, end: 0, expires: 0, minutes: 0 };
+      Object.assign(item, { name, number: args.number, room: room.id, status: args.status });
+      if (!machine) state.machines.push(item);
+      audit("Makine kaydedildi.");
+      break;
+    }

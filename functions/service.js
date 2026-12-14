@@ -1,4 +1,4 @@
-const { advance, change } = require("./laundry");
+const { advance, change, unloadReminderAt } = require("./laundry");
 const { estimateWait } = require("./wait-estimate");
 const { randomUUID } = require("node:crypto");
 const { managerEmail, managerGrantId, managerGrantPath, isDormId, grantedDorms } = require("./manager-access");
@@ -11,11 +11,12 @@ class ServiceError extends Error {
   }
 }
 
-function saveDorm(tx, path, state, before) {
+function saveDorm(tx, path, state, before, reminderAllowed = () => false) {
   let next = null;
   for (const item of state.machines) {
     const time = item.status === "RUNNING" ? item.end
-      : item.status === "CLAIMED" ? item.expires - (item.reminded ? 0 : 60000) : 0;
+      : item.status === "CLAIMED" ? item.expires - (item.reminded ? 0 : 60000)
+      : reminderAllowed(item, item.uid) ? unloadReminderAt(item) : 0;
     if (time > 0 && (next === null || time < next)) next = time;
   }
   if (next === null) delete state.nextChangeAt;
@@ -30,7 +31,7 @@ function saveCatalog(tx, dormId, {name, city, district, active}) {
 function pushEvents(state, previousId, previousNear, now) {
   const boundary = state.inbox.findIndex(item => item.id === previousId);
   const fresh = state.inbox.slice(0, boundary < 0 ? state.inbox.length : boundary);
-  const events = fresh.filter(item => ["queue", "claim", "unloaded"].includes(item.kind));
+  const events = fresh.filter(item => ["queue", "claim", "unloaded", "unload-reminder"].includes(item.kind));
   const counts = new Map();
   for (const entry of state.queue) {
     const position = (counts.get(entry.room) || 0) + 1;
@@ -60,7 +61,7 @@ function persistEvents(tx, dormId, events) {
   }
 }
 
-async function advanceDorms(db, { persistPush = false, canContinue = () => true } = {}) {
+async function advanceDorms(db, { persistPush = false, canContinue = () => true, reminderScope } = {}) {
   const due = await db.listDueDorms(Date.now());
   for (const { id } of due) {
     if (!canContinue()) break;
@@ -79,14 +80,39 @@ async function advanceDorms(db, { persistPush = false, canContinue = () => true 
         const previousId = state.inbox[0]?.id;
         const previousNear = persistPush && nearStudents(state);
         const now = Date.now();
-        advance(state, now);
-        saveDorm(tx, path, state, before);
+        const allowed = reminderScope?.forDorm(id);
+        advance(state, now, allowed);
+        saveDorm(tx, path, state, before, allowed);
         if (persistPush) persistEvents(tx, id, pushEvents(state, previousId, previousNear, now));
       });
     } catch {
       console.warn("Zamanı gelen yurt işlemi sonraki tura kaldı.");
     }
   }
+}
+
+async function indexLegacyUnloadStep(db, reminderScope) {
+  if (!reminderScope) return;
+  const checkpoint = "workerMaintenance/week5UnloadIndex";
+  const finished = progress => progress?.scope === reminderScope.key && progress.done === true;
+  if (finished(await db.get(checkpoint))) return;
+  await db.runTransaction(async tx => {
+    const progress = await tx.get(checkpoint);
+    if (finished(progress)) return;
+    const after = progress?.scope === reminderScope.key ? progress.after : undefined;
+    const id = reminderScope.dormId || await tx.nextDormId(after);
+    if (!id) {
+      tx.set(checkpoint, { scope: reminderScope.key, done: true });
+      return;
+    }
+    const path = "dorms/" + id;
+    const state = await tx.get(path);
+    const allowed = reminderScope.forDorm(id);
+    if (state?.active && state.machines.some(machine => allowed(machine, machine.uid) && unloadReminderAt(machine))) {
+      saveDorm(tx, path, state, JSON.stringify(state), allowed);
+    }
+    tx.set(checkpoint, { scope: reminderScope.key, after: id, done: Boolean(reminderScope.dormId) });
+  });
 }
 function snapshot(state, uid, now) {
   const { managerGrant, staffEmail, ...member } = ownMember(state, uid) || {};
@@ -285,7 +311,9 @@ async function laundry(db, request) {
     const grantId = managerIdentity(request.auth);
     const dormIds = grantId && dorms.some(({ data }) => ownMember(data, uid)?.managerGrant)
       ? grantedDorms(await db.get(managerGrantPath(grantId))) : [];
-    return { dorms: dorms.map(doc => {
+    return { dorms: dorms.filter(({ data }) =>
+      !data.week5TestOnly || ownMember(data, uid)?.status === "ACTIVE"
+    ).map(doc => {
       const member = ownMember(doc.data, uid);
       return dormSummary(doc.id, doc.data,
         member?.role === "ADMIN" && !mayManage(member, request.auth, grantId, dormIds, doc.id) ? undefined : member);
@@ -305,6 +333,9 @@ async function laundry(db, request) {
     const state = await tx.get(path);
     if (!state?.active) throw new ServiceError("not-found", "Yurt bulunamadı.");
     const member = ownMember(state, uid);
+    if (state.week5TestOnly && (member?.status !== "ACTIVE" || action === "enroll" || action === "member")) {
+      throw new ServiceError("permission-denied", "Bu yurt yalnızca belirlenmiş test hesaplarına açıktır.");
+    }
     if (action === "staffReview") {
       await requireStaffReviewer(tx, state, request.auth, dormId);
       return reviewStaff(tx, path, state, dormId, uid, args);
@@ -354,17 +385,18 @@ async function laundry(db, request) {
     const before = JSON.stringify(state);
     const previousId = state.inbox[0]?.id;
     const previousNear = request.onPush && nearStudents(state);
-    advance(state, now);
+    const allowed = request.reminderScope?.forDorm(dormId);
+    advance(state, now, allowed);
     if (action !== "status") {
       try {
         change(state, uid, action, args, now, state.joinCode);
-        advance(state, now);
+        advance(state, now, allowed);
       } catch (error) {
         throw new ServiceError("failed-precondition", error.message);
       }
     }
-    saveDorm(tx, path, state, before);
-    if (action === "settings") saveCatalog(tx, dormId, state);
+    saveDorm(tx, path, state, before, allowed);
+    if (action === "settings" && !state.week5TestOnly) saveCatalog(tx, dormId, state);
     const events = request.onPush && pushEvents(state, previousId, previousNear, now);
     if (request.persistPush && events?.length) persistEvents(tx, dormId, events);
     return { view: snapshot(state, uid, now), events };
@@ -455,4 +487,4 @@ async function deleteAccount(db, request, deleteUser) {
   return { ok: true };
 }
 
-module.exports = { ServiceError, laundry, advanceDorms, deleteAccount };
+module.exports = { ServiceError, laundry, advanceDorms, indexLegacyUnloadStep, deleteAccount };

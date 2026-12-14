@@ -1,4 +1,5 @@
 import { accessToken } from "./firestore.mjs";
+import { configuredUnloadReminderScope } from "./unload-reminder-scope.mjs";
 
 export async function updatePush(store, auth, data) {
   const { action, dormId, installation, token, near } = data;
@@ -31,7 +32,12 @@ export async function sendPush(store, env, fetcher, dormId, events, retryTimes =
     const docs = await store.getMany(recipients.map(uid => "pushDevices/" + uid));
     const devices = new Map(recipients.map((uid, index) => [uid, docs[index]]));
     const url = "https://fcm.googleapis.com/v1/projects/" + env.FIREBASE_PROJECT_ID + "/messages:send";
+    const reminderScope = configuredUnloadReminderScope(env);
     for (const event of events) {
+      if (event.kind === "unload-reminder" && !reminderScope?.permitsPush(event)) {
+        delivered.add(event.id);
+        continue;
+      }
       const device = devices.get(event.uid);
       if (!device?.enabled || device.dormId !== dormId || (event.kind === "near" && !device.near)) {
         delivered.add(event.id);
@@ -51,7 +57,8 @@ export async function sendPush(store, env, fetcher, dormId, events, retryTimes =
           body: JSON.stringify({ message: {
             token: device.token,
             android: { priority: "HIGH", ttl: ttl + "s" },
-            data: { uid: event.uid, dormId, installation: device.installation, id: event.id || crypto.randomUUID(), kind: event.kind,
+            data: { uid: event.uid, dormId, installation: device.installation, id: event.id || crypto.randomUUID(),
+              kind: event.kind === "unload-reminder" && reminderScope?.legacyWireFormat ? "near" : event.kind,
               title: event.kind === "claim" ? "Sıra sana geldi" : event.title,
               body: event.body, expires: String(expires) },
           } }),

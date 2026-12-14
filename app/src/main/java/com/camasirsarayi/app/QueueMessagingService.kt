@@ -157,7 +157,7 @@ class QueueMessagingService : FirebaseMessagingService() {
         val payload = message.data
         val id = payload["id"] ?: return
         val kind = payload["kind"] ?: return
-        if (kind !in setOf("queue", "claim", "near", "unloaded")) return
+        if (kind !in setOf("queue", "claim", "near", "unloaded", "unload-reminder")) return
         val push = QueuePush(this, LaundryRepository(this))
         if (!push.accepts(payload) || !push.allowed()) return
         QueuePush.createChannel(this)

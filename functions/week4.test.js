@@ -55,7 +55,7 @@ test("üç olay commit sonrasında doğru öğrenciye bildirilir, yalnız bitiş
   await act("first", "join", { room });
   await act("second", "join", { room });
   await act("first", "start", { id: "washer", minutes: 30 });
-  state.machines[0].end = 1;
+  state.machines[0].end = Date.now() - 1000;
   await act("first", "status");
   assert.deepEqual(events, [["first", "queue"], ["first", "claim"], ["second", "queue"]]);
   assert.equal(state.machines[0].status, "AWAITING_UNLOAD");
