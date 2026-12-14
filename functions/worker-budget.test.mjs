@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { requestBudget } from "../worker/request-budget.mjs";
 import { firestoreStore } from "../worker/firestore.mjs";
-import { drainPush } from "../worker/push.mjs";
+import { classifyFcmFailure, drainPush } from "../worker/push.mjs";
 import service from "./service.js";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048,
@@ -224,4 +224,49 @@ test("süresi geçmiş hak FCM'ye gönderilmez, eski kayıt sonraki işleri enge
   const store = memoryStore([[path, { id: "late", dueAt: now - 100, expires: now - 1 }]]);
   await drainPush(store, env, () => assert.fail("FCM called"), ["late"], now);
   assert.equal(store.docs.has(path), false);
+});
+
+test("FCM 400/403/404 kalıcı durur, 429/503 geçici olarak lastStatus ile tekrar denenir", async () => {
+  assert.equal(classifyFcmFailure(400, { error: { status: "INVALID_ARGUMENT" } }).permanent, true);
+  assert.equal(classifyFcmFailure(403, { error: { details: [{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", errorCode: "SENDER_ID_MISMATCH" }] } }).permanent, true);
+  assert.equal(classifyFcmFailure(404, { error: { details: [{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", errorCode: "UNREGISTERED" }] } }).permanent, true);
+  assert.equal(classifyFcmFailure(404, { error: { status: "NOT_FOUND" } }).permanent, true);
+  assert.equal(classifyFcmFailure(429, null).permanent, false);
+  assert.equal(classifyFcmFailure(503, null).permanent, false);
+
+  const now = Date.now();
+  const store = memoryStore([
+    ["pushOutbox/gone", { id: "gone", uid: "u404", dormId: "dorm", kind: "queue", title: "Test", body: "404",
+      at: now, dueAt: now, expires: now + 300000, attempts: 0 }],
+    ["pushDevices/u404", { enabled: true, dormId: "dorm", installation: "i404", token: "unregistered-token" }],
+    ["pushOutbox/flaky", { id: "flaky", uid: "u503", dormId: "dorm", kind: "queue", title: "Test", body: "503",
+      at: now, dueAt: now, expires: now + 300000, attempts: 0 }],
+    ["pushDevices/u503", { enabled: true, dormId: "dorm", installation: "i503", token: "flaky-token" }],
+  ]);
+  let flakyCalls = 0;
+  const fetcher = async (url, options) => {
+    if (url.includes("oauth2")) return Response.json({ access_token: "mock", expires_in: 3600 });
+    const { token } = JSON.parse(options.body).message;
+    if (token === "unregistered-token") {
+      return Response.json({
+        error: {
+          status: "NOT_FOUND",
+          details: [{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", errorCode: "UNREGISTERED" }],
+        },
+      }, { status: 404 });
+    }
+    flakyCalls++;
+    return flakyCalls === 1 ? new Response(null, { status: 503 }) : Response.json({ name: "ok" });
+  };
+  await drainPush(store, env, fetcher, ["gone", "flaky"], now);
+  assert.equal(store.docs.has("pushOutbox/gone"), false);
+  assert.equal(store.docs.get("pushDevices/u404").token, "unregistered-token");
+  assert.equal(store.docs.has("pushOutbox/flaky"), true);
+  assert.equal(store.docs.get("pushOutbox/flaky").attempts, 1);
+  assert.equal(store.docs.get("pushOutbox/flaky").lastStatus, 503);
+  const retryAt = store.docs.get("pushOutbox/flaky").dueAt;
+  assert.ok(retryAt >= now + 60000);
+  await drainPush(store, env, fetcher, ["flaky"], retryAt);
+  assert.equal(flakyCalls, 2);
+  assert.equal(store.docs.has("pushOutbox/flaky"), false);
 });

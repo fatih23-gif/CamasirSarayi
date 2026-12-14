@@ -24,7 +24,26 @@ export async function updatePush(store, auth, data) {
   });
 }
 
-export async function sendPush(store, env, fetcher, dormId, events, retryTimes = new Map()) {
+export function classifyFcmFailure(status, error) {
+  const fcmError = error?.error?.details?.find(detail =>
+    detail["@type"] === "type.googleapis.com/google.firebase.fcm.v1.FcmError");
+  const fcmCode = fcmError?.errorCode || "";
+  const rpcStatus = error?.error?.status || "";
+  if (status === 400 && rpcStatus === "INVALID_ARGUMENT") {
+    return { permanent: true, code: "INVALID_ARGUMENT" };
+  }
+  if (status === 403 && fcmCode === "SENDER_ID_MISMATCH") {
+    return { permanent: true, code: "SENDER_ID_MISMATCH" };
+  }
+  if (status === 404 && (fcmCode === "UNREGISTERED" || rpcStatus === "NOT_FOUND")) {
+    return { permanent: true, code: "UNREGISTERED" };
+  }
+  if (status === 429) return { permanent: false, code: fcmCode || "QUOTA_EXCEEDED" };
+  if (status >= 500 && status <= 504) return { permanent: false, code: fcmCode || rpcStatus || "UNAVAILABLE" };
+  return { permanent: false, code: fcmCode || rpcStatus || ("HTTP_" + status) };
+}
+
+export async function sendPush(store, env, fetcher, dormId, events, retryTimes = new Map(), failureStatuses = new Map()) {
   const delivered = new Set();
   if (!env.FCM_SERVICE_ACCOUNT) return delivered;
   try {
@@ -64,24 +83,21 @@ export async function sendPush(store, env, fetcher, dormId, events, retryTimes =
           } }),
         });
         if (result.ok) delivered.add(event.id);
-        else if ([400, 403, 404].includes(result.status)) {
-          const error = await result.json().catch(() => null);
-          const fcmError = error?.error?.details?.find(detail =>
-            detail["@type"] === "type.googleapis.com/google.firebase.fcm.v1.FcmError");
-          if ((result.status === 400 && error?.error?.status === "INVALID_ARGUMENT") ||
-              (result.status === 404 && fcmError?.errorCode === "UNREGISTERED") ||
-              (result.status === 403 && fcmError?.errorCode === "SENDER_ID_MISMATCH")) {
+        else {
+          const error = [400, 403, 404].includes(result.status) ? await result.json().catch(() => null) : null;
+          const verdict = classifyFcmFailure(result.status, error);
+          if (verdict.permanent) {
             // This event cannot be sent as-is. Leave the device registration intact.
             delivered.add(event.id);
+          } else {
+            failureStatuses.set(event.id, result.status);
           }
-        }
-        if (!result.ok) {
           const retryAfter = result.headers.get("Retry-After");
           if (retryAfter) {
             const delay = /^\d+$/.test(retryAfter) ? Date.now() + Number(retryAfter) * 1000 : Date.parse(retryAfter);
             if (Number.isFinite(delay)) retryTimes.set(event.id, delay);
           }
-          console.warn("FCM gönderimi başarısız", result.status);
+          console.warn("FCM gönderimi başarısız", result.status, verdict.permanent ? "PERMANENT_STOP" : "TRANSIENT_RETRY", verdict.code);
         }
       } catch {
         console.warn("FCM gönderimi tamamlanamadı");
@@ -121,9 +137,10 @@ export async function drainPush(store, env, fetcher, ids, now = Date.now()) {
   if (!events.length) return;
   const done = new Set();
   const retryTimes = new Map();
+  const failureStatuses = new Map();
   const byDorm = Map.groupBy(events, event => event.dormId);
   for (const [dorm, items] of byDorm) {
-    for (const id of await sendPush(store, env, fetcher, dorm, items, retryTimes)) done.add(id);
+    for (const id of await sendPush(store, env, fetcher, dorm, items, retryTimes, failureStatuses)) done.add(id);
   }
   await store.runTransaction(async tx => {
     const current = await tx.getMany(events.map(event => "pushOutbox/" + event.id));
@@ -134,7 +151,13 @@ export async function drainPush(store, env, fetcher, ids, now = Date.now()) {
       else {
         const delay = Math.min(120000, 60000 * 2 ** Math.min(event.attempts - 1, 1));
         const retryAt = Math.max(Date.now() + delay, retryTimes.get(event.id) || 0);
-        tx.set(path, { ...event, lease: "", dueAt: Math.min(retryAt, event.expires) });
+        const lastStatus = failureStatuses.get(event.id);
+        tx.set(path, {
+          ...event,
+          lease: "",
+          dueAt: Math.min(retryAt, event.expires),
+          ...(lastStatus ? { lastStatus } : {}),
+        });
       }
     }
   });

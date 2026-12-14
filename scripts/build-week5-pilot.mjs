@@ -61,6 +61,7 @@ if (options.length === 0) {
   const config = JSON.parse(read("wrangler.jsonc"));
   config.vars.UNLOAD_REMINDER_MODE = "general";
   config.vars.UNLOAD_REMINDER_TEST_SCOPE = "";
+  config.vars.USAGE_STATS_MODE = "general";
   write("wrangler.jsonc", JSON.stringify(config, null, 2) + "\n");
 } else {
   throw new Error("Bilinmeyen paketleme seçeneği.");
