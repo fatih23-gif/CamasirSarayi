@@ -1,9 +1,15 @@
 package com.camasirsarayi.app
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.MutableLiveData
 import org.json.JSONObject
 
 internal class LaundryViewModel : ViewModel() {
+    var usageWeek = 0
+    var usagePage = 0
+    var usageKey = ""
+    var usageRequestId = 0L
+    val usageResult = MutableLiveData<Result<JSONObject>?>()
     var page = "welcome"
     val back = mutableListOf<String>()
     var state = JSONObject()

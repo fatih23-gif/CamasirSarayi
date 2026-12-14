@@ -154,7 +154,8 @@ export function createWorker(fetcher = fetch) {
           ? await enrollmentIpKey(request, env, data.dormId) : undefined;
         const result = path === "/laundry"
           ? await laundry(store, { auth, data, ipKey, onPush, persistPush: Boolean(onPush),
-            reminderScope: configuredUnloadReminderScope(env) })
+            reminderScope: configuredUnloadReminderScope(env),
+            usagePilot: { dormId: env.USAGE_STATS_TEST_DORM, generation: env.USAGE_STATS_GENERATION } })
           : await deleteAccount(store, { auth, data }, () => authCall(env, "delete", auth.idToken, fetchRequest));
         return response({ result });
       } catch (error) {

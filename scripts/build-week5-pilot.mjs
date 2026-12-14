@@ -40,15 +40,15 @@ write("functions/laundry.js", laundry);
 
 let service = read("functions/service.js");
 service = replace(service, 'state.machines.filter(item => item.lifecycle !== "ARCHIVED").map', "state.machines.map");
-service = replace(service, "        change(state, uid, action, args, now, state.joinCode);", [
+service = replace(service, "        change(state, uid, action, args, now, state.joinCode, maintainUsageSummary);", [
   '        if (action === "machineOperation" && !allowed?.(state.machines.find(item => item.id === args.id) || {}, uid)) {',
   '          throw new Error("Bu yönetici işlemi yalnızca tanımlı test makinesinde yapılabilir.");',
   "        }",
-  "        change(state, uid, action, args, now, state.joinCode);",
+  "        change(state, uid, action, args, now, state.joinCode, maintainUsageSummary);",
 ].join("\n"));
 write("functions/service.js", service);
 
-for (const file of ["manager-access.js", "kyk-access.js", "wait-estimate.js"]) {
+for (const file of ["manager-access.js", "kyk-access.js", "wait-estimate.js", "usage-statistics.js"]) {
   write("functions/" + file, read("functions/" + file));
 }
 for (const file of readdirSync(join(root, "worker")).filter(file => file.endsWith(".mjs"))) {

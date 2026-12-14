@@ -48,6 +48,7 @@ internal fun MainActivity.screenTitle(page: String): String = when (page) {
     "settings" -> "Yurt Ayarları"
     "joinCode" -> "Yurt Katılım Kodu"
     "reports" -> "Raporlar"
+    "usageStats" -> "Kullanım İstatistikleri"
     else -> ""
 }
 

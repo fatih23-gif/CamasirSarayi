@@ -73,6 +73,52 @@ test("OAuth, Firestore işlem tekrarı ve rollback aynı bütçeden sayılır", 
   assert.equal(calls.filter(url => url.includes("oauth2")).length, 1);
 });
 
+test("haftalık özet geçmişi değiştirmeden Firestore alan maskesiyle yazılır", async () => {
+  const calls = [];
+  const statsEnv = { ...env, FIRESTORE_SERVICE_ACCOUNT: credential("stats-db") };
+  const budget = requestBudget(async (url, options) => {
+    const action = url.split(":").at(-1);
+    calls.push(action);
+    const body = JSON.parse(typeof options.body === "string" ? options.body : "null");
+    if (url.includes("oauth2")) return Response.json({ access_token: "mock", expires_in: 3600 });
+    if (action === "beginTransaction") return Response.json({ transaction: "stats-tx" });
+    if (action === "batchGet") {
+      assert.deepEqual(body.mask.fieldPaths, ["usageSummary"]);
+      return Response.json([{ found: { name: body.documents[0], fields: {} } }]);
+    }
+    assert.equal(action, "commit");
+    assert.equal(body.transaction, "stats-tx");
+    assert.equal(body.writes.length, 1);
+    assert.deepEqual(body.writes[0].updateMask, { fieldPaths: ["usageSummary"] });
+    assert.deepEqual(body.writes[0].currentDocument, { exists: true });
+    assert.deepEqual(Object.keys(body.writes[0].update.fields), ["usageSummary"]);
+    return Response.json({});
+  });
+  await firestoreStore(statsEnv, budget.fetch).runTransaction(async tx => {
+    await tx.get("dorms/sample", ["usageSummary"]);
+    tx.patch("dorms/sample", { usageSummary: { version: 1, weeks: {} } });
+  });
+  assert.equal(calls.length, 4);
+});
+
+test("geçmiş yanıtı byte sınırını aşınca işlem yazmadan kapatılır", async () => {
+  const calls = [];
+  const statsEnv = { ...env, FIRESTORE_SERVICE_ACCOUNT: credential("stats-limit-db") };
+  const budget = requestBudget(async url => {
+    const action = url.split(":").at(-1);
+    calls.push(action);
+    if (url.includes("oauth2")) return Response.json({ access_token: "mock", expires_in: 3600 });
+    if (action === "beginTransaction") return Response.json({ transaction: "stats-tx" });
+    if (action === "batchGet") return new Response("x".repeat(2048));
+    assert.equal(action, "rollback");
+    return Response.json({});
+  });
+  const store = firestoreStore(statsEnv, budget.fetch);
+  await assert.rejects(store.runTransaction(tx => tx.get("dorms/sample", ["history"], { maxBytes: 1024 })),
+    { diagnostic: "USAGE_PREP_LIMIT" });
+  assert.deepEqual(calls.slice(1), ["beginTransaction", "batchGet", "rollback"]);
+});
+
 test("tur bütçesi bitince bekleyen yurtlar değişmeden kalır ve sonraki turlarda işlenir", async () => {
   const now = Date.now();
   const student = { status: "ACTIVE", role: "STUDENT" };

@@ -74,9 +74,30 @@ function decodeValue(value) {
   throw new TypeError("Unsupported Firestore response");
 }
 
+async function boundedJson(response, maxBytes) {
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let json = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return JSON.parse(json + decoder.decode());
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        throw Object.assign(new Error("Historical response exceeds preparation budget"), { diagnostic: "USAGE_PREP_LIMIT" });
+      }
+      json += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 export function firestoreStore(env, fetcher = fetch) {
   const root = "projects/" + env.FIREBASE_PROJECT_ID + "/databases/(default)/documents";
-  async function request(path, data) {
+  async function request(path, data, maxBytes) {
     const token = await accessToken(env, fetcher);
     const response = await fetcher("https://firestore.googleapis.com/v1/" + root + path, {
       method: data === undefined ? "GET" : "POST",
@@ -84,7 +105,7 @@ export function firestoreStore(env, fetcher = fetch) {
       body: data === undefined ? undefined : JSON.stringify(data),
       redirect: "manual", signal: AbortSignal.timeout(8000),
     });
-    const payload = await response.json();
+    const payload = maxBytes && response.ok ? await boundedJson(response, maxBytes) : await response.json();
     if (!response.ok) {
       const error = new Error("Firestore request failed");
       error.code = payload.error?.status;
@@ -108,10 +129,10 @@ export function firestoreStore(env, fetcher = fetch) {
     }));
   }
   const listDorms = (activeOnly, transaction) => list(activeOnly ? filter("active", "EQUAL", true) : undefined, transaction);
-  async function getMany(paths, transaction) {
+  async function getMany(paths, transaction, fieldPaths, maxBytes) {
     if (!paths.length) return [];
     const documents = paths.map(path => root + "/" + path);
-    const rows = await request(":batchGet", { documents, transaction });
+    const rows = await request(":batchGet", { documents, transaction, mask: fieldPaths && { fieldPaths } }, maxBytes);
     const found = new Map(rows.filter(row => row.found)
       .map(({ found: doc }) => [doc.name, decodeFields(doc.fields)]));
     return documents.map(name => found.get(name));
@@ -126,8 +147,8 @@ export function firestoreStore(env, fetcher = fetch) {
         }));
         const writes = [];
         const value = await work({
-          async get(path) {
-            return (await getMany([path], transaction))[0];
+          async get(path, fieldPaths, options) {
+            return (await getMany([path], transaction, fieldPaths, options?.maxBytes))[0];
           },
           getMany: paths => getMany(paths, transaction),
           listDorms: activeOnly => listDorms(activeOnly, transaction),
@@ -137,6 +158,11 @@ export function firestoreStore(env, fetcher = fetch) {
             return item?.id;
           },
           set: (path, data) => writes.push({ update: { name: root + "/" + path, fields: encodeFields(data) } }),
+          patch: (path, data) => writes.push({
+            update: { name: root + "/" + path, fields: encodeFields(data) },
+            updateMask: { fieldPaths: Object.keys(data) },
+            currentDocument: { exists: true },
+          }),
           delete: path => writes.push({ delete: root + "/" + path }),
         });
         if (writes.length) await request(":commit", { transaction, writes });

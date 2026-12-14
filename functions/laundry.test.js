@@ -288,8 +288,11 @@ test("eski yıkama onayı yeni yıkamaya uygulanmaz, sıra yoksa makine boşalı
 
 test("yerel transaction kuyruğunda eşzamanlı öğrenci ve yönetici onayı bir kez işlenir", async () => {
   const { laundry } = require("./service");
+  const { buildUsageSummary } = require("./usage-statistics");
   const state = fixture("AWAITING_UNLOAD");
   state.active = true;
+  const current = Date.now();
+  state.usageSummary = buildUsageSummary([], current);
   Object.assign(state.machines[0], { uid: "first", claimId: "wash", start: now, minutes: 1 });
   state.queue.push({ uid: "second", room: "main" });
   const docs = new Map([["dorms/test", state], ["dorms/foreign", { ...fixture(), active: true, members: {} }]]);
@@ -320,7 +323,29 @@ test("yerel transaction kuyruğunda eşzamanlı öğrenci ve yönetici onayı bi
   ]);
   assert.deepEqual(results.map(item => item.status), ["fulfilled", "rejected"]);
   assert.equal(docs.get("dorms/test").history.length, 1);
+  assert.equal(Object.values(docs.get("dorms/test").usageSummary.weeks).reduce((sum, week) => sum + week.total, 0), 1);
   assert.equal(docs.get("dorms/test").machines[0].uid, "second");
   assert.equal(docs.get("dorms/foreign").history.length, 0);
   assert.deepEqual(sent.sort(), [["first", "unloaded"], ["second", "claim"]]);
+});
+
+test("pilot dışındaki boşaltma geçmişi yazar ve mevcut istatistik özetini değiştirmez", async () => {
+  const { laundry } = require("./service");
+  const { buildUsageSummary } = require("./usage-statistics");
+  const state = fixture("AWAITING_UNLOAD");
+  state.active = true;
+  const current = Date.now();
+  Object.assign(state.machines[0], { uid: "first", claimId: "wash", start: current, minutes: 1 });
+  state.usageSummary = { ...buildUsageSummary([], current), generation: "pilot-generation" };
+  let stored;
+  await laundry({ runTransaction: work => work({
+    get: async () => state,
+    set: (_, data) => { stored = data; },
+  }) }, {
+    auth: { uid: "first", token: { email_verified: true } },
+    data: { dormId: "outside", action: "unload", id: "1" },
+    usagePilot: { dormId: "pilot", generation: "pilot-generation" },
+  });
+  assert.equal(stored.history.length, 1);
+  assert.deepEqual(stored.usageSummary.weeks, {});
 });

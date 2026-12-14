@@ -1,5 +1,6 @@
 const { advance, change, unloadReminderAt } = require("./laundry");
 const { estimateWait } = require("./wait-estimate");
+const { buildUsageSummary, coversUsage, fitsUsageSummary, usageReport } = require("./usage-statistics");
 const { randomUUID } = require("node:crypto");
 const { managerEmail, managerGrantId, managerGrantPath, isDormId, grantedDorms } = require("./manager-access");
 const { kykAccess, staffActions } = require("./kyk-access");
@@ -322,6 +323,10 @@ async function laundry(db, request) {
   if (!isDormId(dormId)) {
     throw new ServiceError("invalid-argument", "Geçersiz yurt.");
   }
+  if (action === "usageStats" && request.usagePilot &&
+      (request.usagePilot.dormId !== dormId || !request.usagePilot.generation)) {
+    throw new ServiceError("unavailable", "Kullanım istatistikleri bu yurtta henüz etkin değil.");
+  }
   if (action === "activateManager") return activateManager(db, request.auth, dormId);
   const path = "dorms/" + dormId;
   if (action === "staffReviews") {
@@ -330,7 +335,8 @@ async function laundry(db, request) {
     return { applications: (await db.listStaffApplications(dormId)).map(({ id, data }) => ({ ...data, id })) };
   }
   const response = await db.runTransaction(async tx => {
-    const state = await tx.get(path);
+    const fields = action === "usageStats" ? ["active", "week5TestOnly", "members.`" + uid + "`", "machines", "usageSummary"] : undefined;
+    const state = await tx.get(path, fields);
     if (!state?.active) throw new ServiceError("not-found", "Yurt bulunamadı.");
     const member = ownMember(state, uid);
     if (state.week5TestOnly && (member?.status !== "ACTIVE" || action === "enroll" || action === "member")) {
@@ -356,6 +362,28 @@ async function laundry(db, request) {
     }
     if (action !== "enroll" && !member) throw new ServiceError("permission-denied", "Yurt üyeliği gerekiyor.");
     const now = Date.now();
+    if (action === "usageStats") {
+      if (member?.role !== "ADMIN" || member.status !== "ACTIVE" || member.staffScope) {
+        throw new ServiceError("permission-denied", "Kullanım istatistikleri yurt yönetimine ayrılmıştır.");
+      }
+      if (args.week !== 0 && args.week !== 1) throw new ServiceError("invalid-argument", "Geçerli haftayı seç.");
+      let summary = state.usageSummary;
+      const generation = request.usagePilot?.generation || "";
+      if (!coversUsage(summary, now, generation)) {
+        const legacy = await tx.get(path, ["history"], { maxBytes: 128 * 1024 }).catch(error => {
+          if (error.diagnostic !== "USAGE_PREP_LIMIT") throw error;
+          throw new ServiceError("unavailable", "Yıkama geçmişi tek istekte güvenli biçimde hazırlanamayacak kadar büyük.");
+        });
+        if (!legacy) throw new ServiceError("unavailable", "Yıkama geçmişi okunamadı. Daha sonra tekrar dene.");
+        summary = buildUsageSummary(legacy.history, now);
+        summary.generation = generation;
+        if (!fitsUsageSummary(summary)) {
+          throw new ServiceError("unavailable", "Kullanım özeti güvenli boyutu aşıyor.");
+        }
+        tx.patch(path, { usageSummary: summary });
+      }
+      return { view: usageReport(summary, state.machines, args.week, now) };
+    }
     if (action === "enroll" && (!member || member.status === "REJECTED")) {
       if (!Object.values(state.members).some(item => item.role === "ADMIN" && item.status === "ACTIVE" && !item.staffScope)) {
         throw new ServiceError("failed-precondition", "Yurt yönetim hesabı etkin değil.");
@@ -389,7 +417,9 @@ async function laundry(db, request) {
     advance(state, now, allowed);
     if (action !== "status") {
       try {
-        change(state, uid, action, args, now, state.joinCode);
+        const maintainUsageSummary = !request.usagePilot || Boolean(request.usagePilot.generation &&
+          request.usagePilot.dormId === dormId && state.usageSummary?.generation === request.usagePilot.generation);
+        change(state, uid, action, args, now, state.joinCode, maintainUsageSummary);
         advance(state, now, allowed);
       } catch (error) {
         throw new ServiceError("failed-precondition", error.message);
@@ -474,6 +504,7 @@ async function deleteAccount(db, request, deleteUser) {
       delete state.members[uid];
       state.queue = state.queue.filter(item => item.uid !== uid);
       state.history = state.history.filter(item => item.uid !== uid);
+      delete state.usageSummary;
       state.inbox = state.inbox.filter(item => item.uid !== uid);
       for (const item of state.faults) if (item.uid === uid) item.uid = "";
       for (const item of state.audit) if (item.uid === uid || item.target === uid) {

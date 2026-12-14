@@ -102,12 +102,12 @@ class MainActivity : AppCompatActivity() {
     private val timer = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
         override fun run() {
-            if (repo.dormId.isNotEmpty() && model.page in signedInPages && !model.busy) refreshStatus()
+            if (repo.dormId.isNotEmpty() && model.page in signedInPages && model.page != "usageStats" && !model.busy) refreshStatus()
             timer.postDelayed(this, if (BuildConfig.LAUNDRY_WORKER_URL.isBlank()) 5000 else 20000)
         }
     }
     private val signedInPages = setOf("home", "machines", "detail", "queue", "wash", "duration", "history",
-        "notifications", "profile", "report", "faults", "members", "reports", "settings", "joinCode", "machineForm", "pending")
+        "notifications", "profile", "report", "faults", "members", "reports", "usageStats", "settings", "joinCode", "machineForm", "pending")
     internal val formPages = setOf("duration", "report", "machineForm", "settings")
     internal var countdown: (() -> Unit)? = null
     private val ticker = object : Runnable {
@@ -147,6 +147,7 @@ class MainActivity : AppCompatActivity() {
         val resumeSession = model.page in setOf("welcome", "resumeSession") && repo.auth?.currentUser != null
         if (resumeSession) model.page = "resumeSession"
         render()
+        model.usageResult.observe(this) { if (model.page == "usageStats") render() }
         if (resumeSession) resumeAccount()
     }
 
@@ -395,6 +396,7 @@ class MainActivity : AppCompatActivity() {
             "settings" -> dormSettings()
             "joinCode" -> manageJoinCode()
             "reports" -> reports()
+            "usageStats" -> usageStatistics()
         }
     }
 

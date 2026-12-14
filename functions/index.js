@@ -54,6 +54,7 @@ const store = {
       },
       async listDorms(activeOnly) { return readDocs(await tx.get(dormQuery(activeOnly))); },
       set(path, data) { tx.set(firestore.doc(path), data); },
+      patch(path, data) { tx.update(firestore.doc(path), data); },
       delete(path) { tx.delete(firestore.doc(path)); },
     }));
   },

@@ -1,4 +1,5 @@
 const { randomInt, randomUUID } = require("node:crypto");
+const { updateUsageSummary } = require("./usage-statistics");
 
 const minute = 60000;
 function unloadReminderAt(machine) {
@@ -67,8 +68,13 @@ function release(machine) {
   delete machine.unloadRemindedAt;
   Object.assign(machine, { status: "AVAILABLE", uid: "", claimId: "", issuedAt: 0, expires: 0, end: 0, start: 0, minutes: 0, durationUpdates: [] });
 }
-function finishUnload(state, machine, now) {
-  state.history.unshift({ uid: machine.uid, machineId: machine.id, name: machine.name, minutes: machine.minutes, at: now, updates: machine.durationUpdates || [] });
+function finishUnload(state, machine, now, maintainUsageSummary) {
+  const completed = { uid: machine.uid, machineId: machine.id, name: machine.name, minutes: machine.minutes, at: now,
+    ...(machine.start > 0 && { startedAt: machine.start }),
+    ...(machine.claimId && { completionId: machine.claimId }),
+    updates: machine.durationUpdates || [] };
+  state.history.unshift(completed);
+  if (maintainUsageSummary) updateUsageSummary(state, completed, now);
   notify(state, machine.uid, "Makinen boşaldı", machine.name + " boşaltıldı.", now, "unloaded", machine.id);
   release(machine);
 }
@@ -80,7 +86,7 @@ function protectWaitingRoom(state, machine, message) {
 function clean(value, max) {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
-function change(state, uid, action, args, now, joinCode) {
+function change(state, uid, action, args, now, joinCode, maintainUsageSummary = true) {
   const member = state.members[uid];
   if (action === "enroll") {
     requireRule(!member || member.status === "REJECTED", "Zaten bir üyelik kaydın var.");
@@ -133,7 +139,7 @@ function change(state, uid, action, args, now, joinCode) {
     }
     case "unload":
       requireRule(machine?.status === "AWAITING_UNLOAD" && !admin && machine.uid === uid, "Bu yıkamayı kapatamazsın.");
-      finishUnload(state, machine, now);
+      finishUnload(state, machine, now, maintainUsageSummary);
       break;
     case "machineOperation": {
       requireRule(admin && !member.staffScope, "Yönetici yetkisi gerekiyor.");
@@ -142,7 +148,7 @@ function change(state, uid, action, args, now, joinCode) {
         requireRule(machine.status === "AWAITING_UNLOAD" && machine.uid &&
           Number.isSafeInteger(args.start) && args.start > 0 && machine.start === args.start &&
           (machine.claimId || "") === args.claimId, "Boşaltma kaydı değişti. Makine durumunu yenile.");
-        finishUnload(state, machine, now);
+        finishUnload(state, machine, now, maintainUsageSummary);
         audit("Yönetici boşaltmayı onayladı.");
         break;
       }

@@ -112,6 +112,7 @@ internal fun MainActivity.home() {
         Row("Yurt Katılım Kodu", "Kod oluştur ve paylaş", R.drawable.ic_shield) { route("joinCode") }
     ), parent, compact = true)
     section("Bugünün Özeti", "Ayrıntılar →", parent) { route("reports") }
+    button("Kullanım İstatistikleri", lightSlate, navyTitle, parent = parent) { route("usageStats") }
     val today = state.items("history").filter { date(it.optLong("at")).substringBefore('·') == date(now).substringBefore('·') }
     val average = if (today.isEmpty()) "—" else "${today.map { it.optInt("minutes") }.average().toInt()} dk"
     val notices = state.items("faults").count { date(it.optLong("at")).substringBefore('·') == date(now).substringBefore('·') }
