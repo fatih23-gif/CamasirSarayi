@@ -415,13 +415,41 @@ class MainActivity : AppCompatActivity() {
             ui.nav.menu.clear()
             routes.forEachIndexed { index, _ -> ui.nav.menu.add(0, index + 1, index, titles[index]).setIcon(icons[index]) }
             ui.nav.setOnItemSelectedListener {
-                route(routes[it.itemId - 1], true)
+                val target = routes[it.itemId - 1]
+                if (model.page != target) route(target, true)
                 true
+            }
+            ui.nav.setOnItemReselectedListener {
+                ui.scroll.smoothScrollTo(0, 0)
             }
         }
         val selectedId = (routes.indexOf(page).takeIf { it >= 0 } ?: 0) + 1
         ui.nav.menu.findItem(3).isVisible = !operationsStaff
         ui.nav.menu.findItem(selectedId).isChecked = true
+        updateNavigationBadges()
+    }
+
+    private fun updateNavigationBadges() {
+        val queuePosition = if (!admin) state.optInt("position") else 0
+        if (queuePosition > 0) {
+            ui.nav.getOrCreateBadge(3).apply {
+                isVisible = true
+                number = queuePosition
+                backgroundColor = getColor(R.color.nav_active)
+            }
+        } else {
+            ui.nav.removeBadge(3)
+        }
+        val openFaults = if (admin) state.items("faults").count { it.optString("status") == "Açık" } else 0
+        if (openFaults > 0) {
+            ui.nav.getOrCreateBadge(4).apply {
+                isVisible = true
+                number = openFaults
+                backgroundColor = getColor(R.color.nav_active)
+            }
+        } else {
+            ui.nav.removeBadge(4)
+        }
     }
 
     internal fun setNightPreference(mode: Int) {

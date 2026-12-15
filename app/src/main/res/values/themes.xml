@@ -9,21 +9,25 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
     <style name="Camasir.NavLabel" parent="TextAppearance.MaterialComponents.Caption">
-        <item name="android:textSize">10sp</item>
-        <item name="android:letterSpacing">0</item>
+        <item name="android:textSize">10.5sp</item>
+        <item name="android:letterSpacing">0.01</item>
+    </style>
+    <style name="Camasir.NavLabel.Active" parent="Camasir.NavLabel">
+        <item name="android:textSize">11sp</item>
+        <item name="android:textStyle">bold</item>
     </style>
     <style name="Camasir.NavIndicator" parent="">
-        <item name="android:width">36dp</item>
-        <item name="android:height">36dp</item>
+        <item name="android:width">56dp</item>
+        <item name="android:height">32dp</item>
         <item name="marginHorizontal">4dp</item>
         <item name="shapeAppearance">@style/Camasir.NavCircle</item>
         <item name="android:color">@color/nav_indicator</item>
     </style>
     <style name="Camasir.NavCircle" parent="">
         <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">50%</item>
+        <item name="cornerSize">16dp</item>
     </style>
-    <color name="nav_indicator">#EDF2F8</color>
+    <color name="nav_indicator">#DCE9F8</color>
     <color name="nav_active">#183456</color>
     <color name="page">#F7F9FC</color>
     <color name="card">#FFFFFF</color>
