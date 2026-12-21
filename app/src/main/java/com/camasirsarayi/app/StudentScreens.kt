@@ -35,7 +35,10 @@ internal fun MainActivity.machineSummary(machine: JSONObject): String = when (ma
     "RUNNING" -> {
         val end = machine.optLong("end")
         if (end <= 0) "Kalan süre bilgisi alınamadı"
-        else "${((end - now + 59999) / 60000).coerceAtLeast(0)} dk kaldı"
+        else {
+            val left = ((end - now + 59999) / 60000).coerceAtLeast(0)
+            "${left} dk kaldı · ~${clock(end)} boşalır"
+        }
     }
     "AWAITING_UNLOAD" -> if (admin && machine.optLong("unloadRemindedAt") > 0)
         "Yönetici onayı bekleniyor" else "Boşaltılmayı bekliyor"
@@ -94,8 +97,9 @@ internal fun MainActivity.home() {
                 route(if (status == "CLAIMED") "queue" else "wash")
             }), parent, compact = true)
         }
+        val queueSubtitle = queueForecastSubtitle(activeRoom(), position > 0)
         rows(listOf(Row(if (position > 0) "Sıradaki konumun: ${position}" else "Sırada ${count} öğrenci var",
-            "Sıraya Git →", R.drawable.ic_queue) { route("queue") }), parent, compact = true)
+            queueSubtitle, R.drawable.ic_queue) { route("queue") }), parent, compact = true)
         return
     }
     stats(listOf(Triple(machines.size.toString(), "Toplam", green),
@@ -263,10 +267,53 @@ internal fun MainActivity.studentQueue() {
     }
 }
 
+private fun MainActivity.queueForecastSubtitle(room: String, inQueue: Boolean): String {
+    if (model.offline) return "Sıraya Git →"
+    val forecast = state.optJSONObject("queueForecasts")?.optJSONObject(room) ?: return "Sıraya Git →"
+    return when (forecast.optString("kind")) {
+        "available" -> "Boş makine var · Hemen kullanabilirsin"
+        "estimate" -> {
+            val mins = forecast.optInt("estimatedMinutes")
+            val expectedAt = forecast.optLong("expectedAt")
+            val timePart = if (expectedAt > 0) " (~${clock(expectedAt)})" else ""
+            if (inQueue) "Tahmini ~${mins} dk sonra sıra sende${timePart}"
+            else "Sıraya girersen ~${mins} dk sonra sıra sende${timePart}"
+        }
+        else -> "Sıraya Git →"
+    }
+}
+
 private fun MainActivity.queueWaitEstimate(room: String) {
+    if (model.offline) {
+        notice("Şu anda bekleme süresi tahmin edilemiyor.")
+        return
+    }
+    val forecast = state.optJSONObject("queueForecasts")?.optJSONObject(room)
+    if (forecast != null) {
+        val kind = forecast.optString("kind")
+        if (kind == "available") {
+            notice("Boş makine var — beklemeden hemen kullanabilirsin.", green)
+            return
+        }
+        if (kind == "estimate") {
+            val mins = forecast.optInt("estimatedMinutes")
+            val minM = forecast.optInt("minMinutes")
+            val maxM = forecast.optInt("maxMinutes")
+            val nextFree = forecast.optInt("nextFreeMinutes")
+            val expectedAt = forecast.optLong("expectedAt")
+            val inQueue = forecast.optBoolean("inQueue")
+            val ahead = forecast.optInt("ahead")
+            val timeHint = if (expectedAt > 0) " (~${clock(expectedAt)})" else ""
+            val headline = if (inQueue) "Sıranın gelmesine tahmini ~${mins} dk${timeHint}"
+            else "Sıraya girersen ~${mins} dk sonra sıra sende${timeHint}"
+            val detail = if (inQueue) "Önünde ${ahead} kişi · Tahmini aralık: ${minM}–${maxM} dk"
+            else "En yakın makine boşalması: ~${nextFree} dk · Aralık: ${minM}–${maxM} dk"
+            notice("${headline}\n${detail}")
+            return
+        }
+    }
     val estimate = state.optJSONObject("waitEstimates")?.optJSONObject(room)
-    val label = if (model.offline) "Şu anda bekleme süresi tahmin edilemiyor."
-    else when (estimate?.optString("kind")) {
+    val label = when (estimate?.optString("kind")) {
         "available" -> "Boş makine var"
         "range" -> "Tahmini bekleme: ${estimate.optInt("min")}–${estimate.optInt("max")} dakika"
         else -> "Şu anda bekleme süresi tahmin edilemiyor."

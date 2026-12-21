@@ -1,5 +1,5 @@
 const { advance, change, unloadReminderAt } = require("./laundry");
-const { estimateWait } = require("./wait-estimate");
+const { estimateWait, estimateQueueSchedule } = require("./wait-estimate");
 const { buildUsageSummary, coversUsage, fitsUsageSummary, usageReport } = require("./usage-statistics");
 const { randomUUID } = require("node:crypto");
 const { managerEmail, managerGrantId, managerGrantPath, isDormId, grantedDorms } = require("./manager-access");
@@ -132,9 +132,14 @@ function snapshot(state, uid, now) {
       ...entry, mine: student === uid, ...fullAdmin && { uid: student, name: state.members[student]?.name || "Öğrenci" },
     })) : [],
     position: active && room ? state.queue.filter(item => item.room === room).findIndex(item => item.uid === uid) + 1 : 0,
-    ...(active && member.role === "STUDENT" && { waitEstimates: Object.fromEntries(state.rooms.map(item => [
-      item.id, estimateWait(state.machines, state.queue, state.history, item.id, uid, now),
-    ])) }),
+    ...(active && member.role === "STUDENT" && {
+      waitEstimates: Object.fromEntries(state.rooms.map(item => [
+        item.id, estimateWait(state.machines, state.queue, state.history, item.id, uid, now),
+      ])),
+      queueForecasts: Object.fromEntries(state.rooms.map(item => [
+        item.id, estimateQueueSchedule(state.machines, state.queue, state.history, item.id, uid, now),
+      ])),
+    }),
     history: active ? state.history.filter(item => fullAdmin || item.uid === uid) : [],
     faults: admin ? state.faults.map(({ uid: reporterId, ...item }) => ({
       ...item, ...(fullAdmin ? { uid: reporterId, reporter: state.members[reporterId]?.name || "Öğrenci" } : {}),
