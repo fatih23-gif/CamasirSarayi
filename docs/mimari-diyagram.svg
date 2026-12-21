@@ -1,0 +1,105 @@
+<svg viewBox="0 0 780 300" width="780" height="300" xmlns="http://www.w3.org/2000/svg" style="font-family: 'Segoe UI', Arial, sans-serif; background:#FFFFFF;">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#1E4B85"/>
+    </marker>
+    <marker id="arrG" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#15803D"/>
+    </marker>
+    <marker id="arrO" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#C2410C"/>
+    </marker>
+  </defs>
+
+  <text x="390" y="18" fill="#0F2342" font-size="13" font-weight="800" text-anchor="middle">ÇAMAŞIR SARAYI — SON HAL SİSTEM MİMARİSİ (v1.13)</text>
+
+  <!-- Android Box -->
+  <rect x="14" y="30" width="200" height="240" rx="8" fill="#EFF6FF" stroke="#1E4B85" stroke-width="1.6"/>
+  <rect x="14" y="30" width="200" height="28" rx="8" fill="#142C50"/>
+  <text x="114" y="48" fill="#FFFFFF" font-size="10.5" font-weight="700" text-anchor="middle">ANDROID UYGULAMASI (Kotlin)</text>
+
+  <rect x="26" y="66" width="176" height="36" rx="5" fill="#FFFFFF" stroke="#93C5FD"/>
+  <text x="114" y="81" fill="#0F2342" font-size="9" font-weight="700" text-anchor="middle">UI (XML + ViewBinding + Material 3)</text>
+  <text x="114" y="94" fill="#475569" font-size="7.7" text-anchor="middle">Öğrenci · Yönetici · İstatistik · Tahmin</text>
+
+  <rect x="26" y="109" width="176" height="32" rx="5" fill="#FFFFFF" stroke="#93C5FD"/>
+  <text x="114" y="123" fill="#0F2342" font-size="9" font-weight="700" text-anchor="middle">LaundryViewModel (LiveData)</text>
+  <text x="114" y="135" fill="#475569" font-size="7.7" text-anchor="middle">Durum, ekran döndürme, çevrimdışı</text>
+
+  <rect x="26" y="148" width="176" height="38" rx="5" fill="#FFFFFF" stroke="#93C5FD"/>
+  <text x="114" y="163" fill="#0F2342" font-size="9" font-weight="700" text-anchor="middle">LaundryRepository (Cronet/HTTPS)</text>
+  <text x="114" y="176" fill="#475569" font-size="7.7" text-anchor="middle">Bearer ID Token · ConnectivityManager</text>
+
+  <rect x="26" y="193" width="176" height="34" rx="5" fill="#ECFDF5" stroke="#34D399"/>
+  <text x="114" y="208" fill="#065F46" font-size="8.8" font-weight="700" text-anchor="middle">QueueMessagingService (FCM)</text>
+  <text x="114" y="220" fill="#047857" font-size="7.5" text-anchor="middle">Arka plan alıcı · postOnce tekil teslim</text>
+
+  <rect x="26" y="234" width="176" height="26" rx="5" fill="#FEF3C7" stroke="#F59E0B"/>
+  <text x="114" y="250" fill="#92400E" font-size="8" font-weight="700" text-anchor="middle">Firebase Auth SDK · App Check</text>
+
+  <!-- Cloudflare Worker Box -->
+  <rect x="282" y="30" width="218" height="240" rx="8" fill="#FFF7ED" stroke="#C2410C" stroke-width="1.6"/>
+  <rect x="282" y="30" width="218" height="28" rx="8" fill="#C2410C"/>
+  <text x="391" y="48" fill="#FFFFFF" font-size="10.5" font-weight="700" text-anchor="middle">CLOUDFLARE WORKER (Backend)</text>
+
+  <rect x="294" y="66" width="194" height="42" rx="5" fill="#FFFFFF" stroke="#FDBA74"/>
+  <text x="391" y="81" fill="#7C2D12" font-size="9" font-weight="700" text-anchor="middle">HTTP API (worker/index.mjs)</text>
+  <text x="391" y="93" fill="#475569" font-size="7.6" text-anchor="middle">POST /laundry · /deleteAccount</text>
+  <text x="391" y="103" fill="#475569" font-size="7.6" text-anchor="middle">GET /health · /staff-dorms · /kyk-catalog</text>
+
+  <rect x="294" y="115" width="194" height="46" rx="5" fill="#FFFFFF" stroke="#FDBA74"/>
+  <text x="391" y="129" fill="#7C2D12" font-size="9" font-weight="700" text-anchor="middle">İş Kuralları (functions/*.js)</text>
+  <text x="391" y="141" fill="#475569" font-size="7.5" text-anchor="middle">FIFO · 5 dk hak · 10 dk hatırlatma</text>
+  <text x="391" y="152" fill="#475569" font-size="7.5" text-anchor="middle">&gt;2 sa anormal tespit · Yoğunluk tahmini</text>
+
+  <rect x="294" y="168" width="194" height="40" rx="5" fill="#FEF3C7" stroke="#F59E0B"/>
+  <text x="391" y="182" fill="#92400E" font-size="9" font-weight="700" text-anchor="middle">Cron Trigger (* * * * * · 1 dk)</text>
+  <text x="391" y="194" fill="#475569" font-size="7.6" text-anchor="middle">advanceDorms() · drainPush()</text>
+  <text x="391" y="203" fill="#475569" font-size="7.6" text-anchor="middle">40 alt istek bütçesi (requestBudget)</text>
+
+  <rect x="294" y="215" width="194" height="45" rx="5" fill="#FFFFFF" stroke="#FDBA74"/>
+  <text x="391" y="229" fill="#7C2D12" font-size="8.7" font-weight="700" text-anchor="middle">OAuth2 RS256 JWT + Push (push.mjs)</text>
+  <text x="391" y="241" fill="#475569" font-size="7.5" text-anchor="middle">Web Crypto Service Account imzalama</text>
+  <text x="391" y="252" fill="#475569" font-size="7.5" text-anchor="middle">400/403/404 dur · 429/503 tekrar</text>
+
+  <!-- Firebase / Google Box -->
+  <rect x="568" y="30" width="198" height="240" rx="8" fill="#F0FDF4" stroke="#15803D" stroke-width="1.6"/>
+  <rect x="568" y="30" width="198" height="28" rx="8" fill="#15803D"/>
+  <text x="667" y="48" fill="#FFFFFF" font-size="10.5" font-weight="700" text-anchor="middle">GOOGLE / FIREBASE (Spark)</text>
+
+  <rect x="580" y="66" width="174" height="42" rx="5" fill="#FFFFFF" stroke="#86EFAC"/>
+  <text x="667" y="81" fill="#14532D" font-size="9" font-weight="700" text-anchor="middle">Firebase Authentication</text>
+  <text x="667" y="93" fill="#475569" font-size="7.6" text-anchor="middle">Identity Toolkit (accounts:lookup)</text>
+  <text x="667" y="103" fill="#475569" font-size="7.6" text-anchor="middle">E-posta/Şifre + doğrulama</text>
+
+  <rect x="580" y="116" width="174" height="74" rx="5" fill="#FFFFFF" stroke="#86EFAC"/>
+  <text x="667" y="131" fill="#14532D" font-size="9" font-weight="700" text-anchor="middle">Cloud Firestore (NoSQL)</text>
+  <text x="667" y="144" fill="#475569" font-size="7.5" text-anchor="middle">• dorms/{id} (makine/sıra/üye/özet)</text>
+  <text x="667" y="155" fill="#475569" font-size="7.5" text-anchor="middle">• pushDevices/{uid} · pushOutbox</text>
+  <text x="667" y="166" fill="#475569" font-size="7.5" text-anchor="middle">• dormCatalog (yalnız listeleme)</text>
+  <text x="667" y="180" fill="#B91C1C" font-size="7.4" font-weight="700" text-anchor="middle">Rules: İstemciye doğrudan KAPALI</text>
+
+  <rect x="580" y="198" width="174" height="62" rx="5" fill="#FFFFFF" stroke="#86EFAC"/>
+  <text x="667" y="213" fill="#14532D" font-size="9" font-weight="700" text-anchor="middle">FCM HTTP v1 Sunucusu</text>
+  <text x="667" y="226" fill="#475569" font-size="7.5" text-anchor="middle">fcm.googleapis.com/v1/...</text>
+  <text x="667" y="238" fill="#475569" font-size="7.5" text-anchor="middle">HIGH öncelikli veri mesajı</text>
+  <text x="667" y="250" fill="#475569" font-size="7.5" text-anchor="middle">Öğrenci + Yönetici bildirimleri</text>
+
+  <!-- Arrows -->
+  <line x1="214" y1="162" x2="280" y2="92" stroke="#1E4B85" stroke-width="1.6" marker-end="url(#arr)"/>
+  <rect x="219" y="102" width="56" height="23" rx="3" fill="#FFFFFF" fill-opacity="0.92"/>
+  <text x="247" y="112" fill="#1E4B85" font-size="7.2" font-weight="700" text-anchor="middle">HTTPS +</text>
+  <text x="247" y="122" fill="#1E4B85" font-size="7.2" font-weight="700" text-anchor="middle">Bearer Token</text>
+
+  <line x1="500" y1="86" x2="566" y2="86" stroke="#C2410C" stroke-width="1.5" marker-end="url(#arrO)"/>
+  <text x="533" y="80" fill="#C2410C" font-size="7.2" font-weight="700" text-anchor="middle">Token Doğrula</text>
+
+  <line x1="500" y1="152" x2="566" y2="152" stroke="#C2410C" stroke-width="1.5" marker-end="url(#arrO)"/>
+  <text x="533" y="146" fill="#C2410C" font-size="7.2" font-weight="700" text-anchor="middle">REST + Tx</text>
+
+  <line x1="500" y1="232" x2="566" y2="232" stroke="#15803D" stroke-width="1.5" marker-end="url(#arrG)"/>
+  <text x="533" y="226" fill="#15803D" font-size="7.2" font-weight="700" text-anchor="middle">FCM v1</text>
+
+  <path d="M 667 270 L 667 290 L 114 290 L 114 230" fill="none" stroke="#15803D" stroke-width="1.6" stroke-dasharray="4,2" marker-end="url(#arrG)"/>
+  <text x="390" y="286" fill="#15803D" font-size="7.7" font-weight="700" text-anchor="middle">Arka Plan Push Bildirimi (Sıra · 10 dk Boşaltma Hatırlatması · &gt;2 sa Anormal Makine Uyarısı)</text>
+</svg>

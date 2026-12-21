@@ -102,6 +102,14 @@ internal fun MainActivity.home() {
         val queueSubtitle = queueForecastSubtitle(activeRoom(), position > 0)
         rows(listOf(Row(if (position > 0) "Sıradaki konumun: ${position}" else "Sırada ${count} öğrenci var",
             queueSubtitle, R.drawable.ic_queue) { route("queue") }), parent, compact = true)
+        val crowd = state.optJSONObject("crowdForecast")
+        if (!model.offline && crowd != null && crowd.optBoolean("ready")) {
+            val rec = crowd.optString("recommendation")
+            if (rec.isNotBlank()) {
+                val tone = if (crowd.optBoolean("isNowBusy")) amber else green
+                notice("Yoğunluk Tahmini · En İyi Zaman\n${rec}", tone, parent)
+            }
+        }
         return
     }
     stats(listOf(Triple(machines.size.toString(), "Toplam", green),
@@ -447,19 +455,133 @@ internal fun MainActivity.unload(machine: JSONObject) {
     }
 }
 
+private fun dayKey(millis: Long): String {
+    val cal = Calendar.getInstance().apply { timeInMillis = millis }
+    return "%04d-%02d-%02d".format(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
+}
+
+private fun turkishMonthName(monthIndex: Int): String = listOf(
+    "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+    "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"
+).getOrElse(monthIndex) { "" }
+
+private fun formatDayKeyTr(key: String): String {
+    val parts = key.split("-")
+    if (parts.size != 3) return key
+    val day = parts[2].toIntOrNull() ?: return key
+    val month = (parts[1].toIntOrNull() ?: return key) - 1
+    return "$day ${turkishMonthName(month)} ${parts[0]}"
+}
+
 internal fun MainActivity.history() {
-    val records = state.items("history")
-    val monthStart = java.util.Calendar.getInstance().apply {
+    val records = state.items("history").sortedByDescending { it.optLong("at") }
+    val monthCal = Calendar.getInstance().apply {
         timeInMillis = now
-        set(java.util.Calendar.DAY_OF_MONTH, 1)
-        set(java.util.Calendar.HOUR_OF_DAY, 0)
-        set(java.util.Calendar.MINUTE, 0)
-        set(java.util.Calendar.SECOND, 0)
-        set(java.util.Calendar.MILLISECOND, 0)
-    }.timeInMillis
-    notice("Bu ay toplam\n${records.count { it.optLong("at") >= monthStart }} yıkama")
-    rows(records.map { Row(it.optString("name"), "${date(it.optLong("at"))} · ${it.optInt("minutes")} dk",
-        badge = "Tamamlandı", color = green) }, empty = "Henüz tamamlanan yıkaman yok.")
+        set(Calendar.DAY_OF_MONTH, 1)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+        add(Calendar.MONTH, model.historyMonthOffset)
+    }
+    val year = monthCal.get(Calendar.YEAR)
+    val month = monthCal.get(Calendar.MONTH)
+    val daysInMonth = monthCal.getActualMaximum(Calendar.DAY_OF_MONTH)
+    val firstDow = (monthCal.get(Calendar.DAY_OF_WEEK) + 5) % 7 // 0=Pzt .. 6=Paz
+    val byDay = records.groupBy { dayKey(it.optLong("at")) }
+    val monthPrefix = "%04d-%02d-".format(year, month + 1)
+    val monthCount = records.count { dayKey(it.optLong("at")).startsWith(monthPrefix) }
+
+    val card = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(getColor(R.color.card), dp(16).toFloat(), getColor(R.color.line))
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+    }
+    val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+    header.addView(text("‹", 20, navyTitle).apply {
+        gravity = Gravity.CENTER
+        minWidth = dp(40); minHeight = dp(40)
+        background = rounded(lightSlate, dp(12).toFloat())
+        setOnClickListener { model.historyMonthOffset--; model.historyDate = ""; render() }
+    })
+    header.addView(text("${turkishMonthName(month)} $year  ($monthCount yıkama)", 14, getColor(R.color.ink)).apply {
+        gravity = Gravity.CENTER
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+    }, LinearLayout.LayoutParams(0, -2, 1f))
+    val canNext = model.historyMonthOffset < 0
+    header.addView(text("›", 20, if (canNext) navyTitle else getColor(R.color.muted)).apply {
+        gravity = Gravity.CENTER
+        minWidth = dp(40); minHeight = dp(40)
+        background = rounded(lightSlate, dp(12).toFloat())
+        alpha = if (canNext) 1f else 0.45f
+        setOnClickListener { if (canNext) { model.historyMonthOffset++; model.historyDate = ""; render() } }
+    })
+    card.addView(header)
+
+    val weekHeader = LinearLayout(this).apply { setPadding(0, dp(8), 0, dp(4)) }
+    for (wd in listOf("Pt", "Sa", "Ça", "Pe", "Cu", "Ct", "Pa")) {
+        weekHeader.addView(text(wd, 11, getColor(R.color.muted)).apply {
+            gravity = Gravity.CENTER
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+    }
+    card.addView(weekHeader)
+
+    var dayNum = 1
+    val totalCells = ((firstDow + daysInMonth + 6) / 7) * 7
+    for (cell in 0 until totalCells step 7) {
+        val row = LinearLayout(this).apply { setPadding(0, dp(2), 0, dp(2)) }
+        for (col in 0 until 7) {
+            val idx = cell + col
+            if (idx < firstDow || dayNum > daysInMonth) {
+                row.addView(android.view.View(this), LinearLayout.LayoutParams(0, dp(36), 1f))
+            } else {
+                val d = dayNum++
+                val key = "%04d-%02d-%02d".format(year, month + 1, d)
+                val count = byDay[key]?.size ?: 0
+                val selectedDay = model.historyDate == key
+                val bg = when {
+                    selectedDay -> navy
+                    count > 0 -> green
+                    else -> Color.TRANSPARENT
+                }
+                val fg = when {
+                    selectedDay -> Color.WHITE
+                    count > 0 -> navyTitle
+                    else -> getColor(R.color.ink)
+                }
+                val labelText = if (count > 0) "$d\n•" else "$d"
+                row.addView(text(labelText, 12, fg).apply {
+                    gravity = Gravity.CENTER
+                    setLineSpacing(-dp(5).toFloat(), 1f)
+                    if (count > 0 || selectedDay) setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    background = rounded(bg, dp(10).toFloat())
+                    setOnClickListener {
+                        model.historyDate = if (selectedDay) "" else key
+                        render()
+                    }
+                }, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginStart = dp(1); marginEnd = dp(1) })
+            }
+        }
+        card.addView(row)
+    }
+    add(ui.content, card, 10)
+
+    val filtered = if (model.historyDate.isNotBlank()) byDay[model.historyDate].orEmpty()
+    else records.filter { dayKey(it.optLong("at")).startsWith(monthPrefix) }
+
+    if (model.historyDate.isNotBlank()) {
+        section("${formatDayKeyTr(model.historyDate)} (${filtered.size} yıkama)", "Tüm Ay") {
+            model.historyDate = ""
+            render()
+        }
+    } else {
+        section("${turkishMonthName(month)} Yıkamaları (${filtered.size})")
+    }
+    rows(filtered.map {
+        Row(it.optString("name"), "${date(it.optLong("at"))} · ${it.optInt("minutes")} dk",
+            R.drawable.ic_machine, "Tamamlandı", green)
+    }, empty = if (model.historyDate.isNotBlank()) "Bu tarihte tamamlanan yıkama kaydı yok." else "Bu ay tamamlanan yıkama kaydı yok.")
 }
 
 internal fun MainActivity.reportFault() {
@@ -490,21 +612,43 @@ internal fun MainActivity.reportFault() {
 }
 
 internal fun MainActivity.notifications() {
-    val filters = listOf("Tümü", "Okunmamış", "Okunmuş")
-    button("Filtre: ${filters[model.inboxFilter]}", lightSlate, navyTitle) {
-        choose("Bildirim filtresi", filters) { index ->
-            model.inboxFilter = index
-            model.inboxLimit = 20
-            render()
-            ui.scroll.scrollTo(0, 0)
+    val bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+    val dateText = if (model.inboxDate.isBlank()) "Takvimden Tarih Seç (Tümü)" else "Tarih: ${formatDayKeyTr(model.inboxDate)}"
+    bar.addView(text(dateText, 13, if (model.inboxDate.isBlank()) navyTitle else Color.WHITE).apply {
+        gravity = Gravity.CENTER
+        minHeight = dp(44)
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+        background = rounded(if (model.inboxDate.isBlank()) lightSlate else navy, dp(14).toFloat())
+        setOnClickListener {
+            val init = Calendar.getInstance().apply { timeInMillis = now }
+            android.app.DatePickerDialog(this@notifications, { _, y, m, d ->
+                model.inboxDate = "%04d-%02d-%02d".format(y, m + 1, d)
+                model.inboxLimit = 20
+                render()
+                ui.scroll.scrollTo(0, 0)
+            }, init.get(Calendar.YEAR), init.get(Calendar.MONTH), init.get(Calendar.DAY_OF_MONTH)).show()
         }
+    }, LinearLayout.LayoutParams(0, -2, 1f))
+    if (model.inboxDate.isNotBlank()) {
+        bar.addView(text("Tümü", 12, navyTitle).apply {
+            gravity = Gravity.CENTER
+            minHeight = dp(44)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = rounded(lightSlate, dp(14).toFloat())
+            setOnClickListener {
+                model.inboxDate = ""
+                model.inboxLimit = 20
+                render()
+                ui.scroll.scrollTo(0, 0)
+            }
+        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
     }
+    add(ui.content, bar, 10)
+
     val inbox = state.items("inbox").filter { item ->
-        when (model.inboxFilter) {
-            1 -> !item.optBoolean("read")
-            2 -> item.optBoolean("read")
-            else -> true
-        }
+        model.inboxDate.isBlank() || dayKey(item.optLong("at")) == model.inboxDate
     }.sortedByDescending { it.optLong("at") }
     rows(inbox.take(model.inboxLimit).map { item ->
         Row(item.optString("title"), item.optString("body") + "\n" + date(item.optLong("at")), R.drawable.ic_bell,
@@ -515,6 +659,7 @@ internal fun MainActivity.notifications() {
                     mine?.optString("id") == item.optString("machineId")) "wash" else "history"
                 "member-request" -> if (admin) "members" else null
                 "fault-report" -> if (admin) "faults" else null
+                "anomaly-alert", "unload-review" -> if (admin) "machines" else null
                 else -> when (item.optString("title")) {
                     "Sıraya katıldın", "Sıra hakkın başladı", "Sıra hakkın bitmek üzere", "Sıra hakkın sona erdi" -> "queue"
                     "Yıkaman tamamlandı" -> if (mine?.optString("status") == "AWAITING_UNLOAD") "wash" else "history"
@@ -526,7 +671,7 @@ internal fun MainActivity.notifications() {
                 if (destination != null) route(destination) else render()
             }
         }
-    }, empty = if (model.inboxFilter == 0) "Henüz bildirimin yok." else "Bu filtreye uygun bildirim yok.")
+    }, empty = if (model.inboxDate.isBlank()) "Henüz bildirimin yok." else "Seçilen tarihte bildirim bulunmuyor.")
     if (inbox.size > model.inboxLimit) {
         button("Daha Fazla Göster", lightSlate, navyTitle) {
             val scrollPosition = ui.scroll.scrollY

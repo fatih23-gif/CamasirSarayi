@@ -175,3 +175,78 @@ test("yönetici cihazı da FCM bildirimleri için kaydolabilir", async () => {
   assert.equal(docs.get("pushDevices/a1").role, "ADMIN");
   assert.equal(docs.get("pushDevices/a1").enabled, true);
 });
+
+test("yoğunluk tahmini geçmiş özetten en yoğun ve en sakin saati önerir", () => {
+  const { crowdForecast } = require("./usage-statistics");
+  const hours = Array(24).fill(0);
+  hours[18] = 6;
+  hours[19] = 4;
+  hours[10] = 2;
+  const summary = { version: 1, weeks: { 1000: { hours } } };
+  // 15:00 TR (12:00 UTC)
+  const now = Date.UTC(2026, 11, 21, 12, 0, 0);
+  const res = crowdForecast(summary, [], now);
+  assert.equal(res.ready, true);
+  assert.equal(res.sampleSize, 12);
+  assert.equal(res.peakHour, 18);
+  assert.equal(res.bestHour, 16);
+  assert.equal(res.bestDay, "bugün");
+  assert.match(res.recommendation, /18:00/);
+  assert.match(res.recommendation, /16:00/);
+});
+
+test("yeterli geçmiş saat verisi yoksa yoğunluk tahmini uydurma öneri üretmez", () => {
+  const { crowdForecast } = require("./usage-statistics");
+  const res = crowdForecast(null, [{ startedAt: 1000, at: 2000 }], Date.UTC(2026, 11, 21, 12, 0, 0));
+  assert.equal(res.ready, false);
+  assert.equal(res.sampleSize, 1);
+});
+
+test("öğrenci status yanıtı yoğunluk önerisini içerir", async () => {
+  const now = Date.UTC(2026, 11, 21, 15, 0, 0); // 18:00 TR
+  const hours = Array(24).fill(0);
+  hours[18] = 5;
+  hours[14] = 0;
+  let state = {
+    active: true, name: "Test Yurdu",
+    rooms: [{ id: room, name: "Salon 1" }],
+    members: { s1: student },
+    machines: [{ id: "m1", room, name: "Makine 1", status: "AVAILABLE" }],
+    queue: [], history: [], inbox: [], audit: [], faults: [],
+    usageSummary: { version: 1, weeks: { 1000: { hours } } },
+  };
+  const db = {
+    async runTransaction(work) {
+      return work({ get: async () => structuredClone(state), set() {} });
+    },
+  };
+  const res = await laundry(db, { auth: { uid: "s1", token: { email_verified: true } }, data: { dormId: "d1", action: "status" } });
+  assert.equal(res.crowdForecast.ready, true);
+  assert.equal(res.crowdForecast.peakHour, 18);
+});
+
+test("yönetici öğrenci adını düzenleyebilir ve işlemi olmayan öğrenciyi yurttan çıkarabilir", () => {
+  const state = {
+    rooms: [{ id: room }],
+    members: { a1: admin, s1: { name: "Ali", status: "ACTIVE", role: "STUDENT" } },
+    machines: [{ id: "m1", room, status: "AVAILABLE", uid: "" }],
+    queue: [], history: [{ uid: "s1", machineId: "m1", minutes: 30, at: 1000 }], inbox: [], audit: [], faults: [],
+  };
+  change(state, "a1", "member", { uid: "s1", name: "Ali Yılmaz" }, 2000);
+  assert.equal(state.members.s1.name, "Ali Yılmaz");
+
+  change(state, "a1", "member", { uid: "s1", remove: true }, 3000);
+  assert.equal(state.members.s1, undefined);
+  assert.equal(state.history.length, 1);
+});
+
+test("aktif yıkaması veya sırası olan öğrenci yurttan çıkarılamaz", () => {
+  const state = {
+    rooms: [{ id: room }],
+    members: { a1: admin, s1: { name: "Veli", status: "ACTIVE", role: "STUDENT" } },
+    machines: [{ id: "m1", room, status: "RUNNING", uid: "s1" }],
+    queue: [], history: [], inbox: [], audit: [], faults: [],
+  };
+  assert.throws(() => change(state, "a1", "member", { uid: "s1", remove: true }, 2000), /tamamlanmasını bekle/);
+  assert.ok(state.members.s1);
+});

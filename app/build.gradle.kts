@@ -18,8 +18,8 @@ android {
         applicationId = "com.camasirsarayi.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.12"
+        versionCode = 15
+        versionName = "1.13"
         buildConfigField("String", "LAUNDRY_WORKER_URL", "\"$laundryWorkerUrl\"")
     }
     buildTypes {

@@ -29,7 +29,10 @@ internal class LaundryViewModel : ViewModel() {
     var roomId = ""
     var filter = ""
     var inboxFilter = 0
+    var inboxDate = ""
     var inboxLimit = 20
+    var historyMonthOffset = 0
+    var historyDate = ""
     var name = ""
     var email = ""
     var busy = false

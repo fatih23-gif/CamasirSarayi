@@ -250,6 +250,20 @@ function change(state, uid, action, args, now, joinCode, maintainUsageSummary = 
     case "member": {
       const target = state.members[args.uid];
       requireRule(admin && target?.role === "STUDENT", "Bu üyelik değiştirilemez.");
+      if (args.remove === true) {
+        requireRule(!state.machines.some(item => item.uid === args.uid) && !state.queue.some(entry => entry.uid === args.uid),
+          "Öğrencinin sıra veya makine işleminin tamamlanmasını bekle.");
+        delete state.members[args.uid];
+        audit("Üye yurttan çıkarıldı.");
+        break;
+      }
+      if (typeof args.name === "string" && !args.status) {
+        const nextName = clean(args.name, 80);
+        requireRule(nextName.length >= 3, "En az 3 karakter ad soyad gir.");
+        target.name = nextName;
+        audit("Üye adı güncellendi.");
+        break;
+      }
       requireRule(["ACTIVE", "REJECTED", "SUSPENDED"].includes(args.status), "Geçersiz üyelik durumu.");
       requireRule(args.status === "ACTIVE" || (!state.machines.some(item => item.uid === args.uid) && !state.queue.some(entry => entry.uid === args.uid)), "Öğrencinin sıra veya makine işleminin tamamlanmasını bekle.");
       target.status = args.status;

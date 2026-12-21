@@ -135,4 +135,59 @@ function summarizeUsage(state, offset, now) {
   return usageReport(buildUsageSummary(state.history, now), state.machines, offset, now);
 }
 
-module.exports = { buildUsageSummary, coversUsage, fitsUsageSummary, summarizeUsage, updateUsageSummary, usageReport };
+function formatHour(hour) {
+  return String(hour).padStart(2, "0") + ":00";
+}
+
+function crowdForecast(summary, history, now) {
+  const hours = Array(24).fill(0);
+  if (summary?.version === 1 && summary.weeks) {
+    for (const week of Object.values(summary.weeks)) {
+      if (!Array.isArray(week?.hours)) continue;
+      for (let h = 0; h < 24; h++) hours[h] += Number(week.hours[h]) || 0;
+    }
+  } else if (Array.isArray(history)) {
+    for (const item of history.slice(0, 500)) {
+      if (item?.status && item.status !== "COMPLETED") continue;
+      if (validTime(item?.startedAt) && validTime(item?.at) && item.startedAt <= item.at) {
+        hours[local(item.startedAt).hour]++;
+      }
+    }
+  }
+  const sampleSize = hours.reduce((sum, count) => sum + count, 0);
+  if (sampleSize < 3) {
+    return { ready: false, sampleSize };
+  }
+  const currentHour = local(now).hour;
+  let peakHour = 0;
+  for (let h = 1; h < 24; h++) {
+    if (hours[h] > hours[peakHour]) peakHour = h;
+  }
+  const peakCount = hours[peakHour];
+  // Practical daytime/evening laundry window (08:00–22:00), excluding the peak hour.
+  const candidates = [];
+  for (let h = 8; h <= 22; h++) {
+    if (h === peakHour) continue;
+    candidates.push({ hour: h, count: hours[h], isToday: h > currentHour });
+  }
+  candidates.sort((a, b) => a.count - b.count || Number(b.isToday) - Number(a.isToday) || a.hour - b.hour);
+  const best = candidates[0] || { hour: (peakHour + 4) % 24, count: 0, isToday: false };
+  const peakDay = peakHour >= currentHour ? "Bugün" : "Yarın";
+  const bestDay = best.isToday ? "bugün" : "yarın";
+  const isNowBusy = hours[currentHour] > 0 && hours[currentHour] >= peakCount * 0.7;
+  const recommendation = `${peakDay} ${formatHour(peakHour)} civarı yoğun, ${bestDay} ${formatHour(best.hour)} daha sakin.`;
+  return {
+    ready: true,
+    sampleSize,
+    currentHour,
+    isNowBusy,
+    peakHour,
+    peakCount,
+    bestHour: best.hour,
+    bestCount: best.count,
+    bestDay,
+    recommendation,
+  };
+}
+
+module.exports = { buildUsageSummary, coversUsage, crowdForecast, fitsUsageSummary, summarizeUsage, updateUsageSummary, usageReport };

@@ -4,7 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.PersistableBundle
 import android.graphics.Color
+import android.view.Gravity
 import android.widget.LinearLayout
+import androidx.core.widget.doAfterTextChanged
 import org.json.JSONObject
 
 internal fun managedMachineStatus(machine: JSONObject): String =
@@ -63,41 +65,63 @@ private fun MainActivity.machineOperations(machine: JSONObject) {
     val status = machine.optString("status")
     val lifecycle = machine.optString("lifecycle")
     if (status in setOf("CLAIMED", "RUNNING")) return
-    heading("Makine İşlemleri")
 
-    fun operation(label: String, key: String, description: String, destructive: Boolean = false) {
-        val control = button(label, if (destructive) pink else lightSlate, if (destructive) Color.rgb(160, 30, 48) else navyTitle,
-            online = true) {
-            if (model.busy) return@button
-            confirm(label, description) {
-                request("machineOperation", mapOf(
-                    "id" to machine.optString("id"), "operation" to key,
-                    "expectedStatus" to status, "expectedLifecycle" to lifecycle,
-                    "start" to machine.optLong("start"), "claimId" to machine.optString("claimId")
-                )) { if (key == "archive") route("machines", true) else render() }
-            }
-        }
-        if (destructive) {
-            control.setIconResource(android.R.drawable.ic_menu_delete)
-            control.iconTint = android.content.res.ColorStateList.valueOf(Color.rgb(160, 30, 48))
+    fun runOperation(label: String, key: String, description: String) {
+        if (model.busy) return
+        confirm(label, description) {
+            request("machineOperation", mapOf(
+                "id" to machine.optString("id"), "operation" to key,
+                "expectedStatus" to status, "expectedLifecycle" to lifecycle,
+                "start" to machine.optLong("start"), "claimId" to machine.optString("claimId")
+            )) { if (key == "archive") route("machines", true) else render() }
         }
     }
 
+    section("Makine İşlemleri")
     if (status == "AWAITING_UNLOAD") {
         val end = machine.optLong("end")
         val reminder = if (machine.optLong("unloadRemindedAt") > 0)
             "\nHatırlatma oluşturuldu · Yönetici onayı bekleniyor." else ""
         val elapsed = if (end > 0) " · ${((now - end).coerceAtLeast(0)) / 60_000} dk" else ""
         notice("Boşaltma onayı bekleniyor$elapsed$reminder", amber)
-        operation("Boşaltmayı Onayla", "unload",
-            "Makinenin içerisindeki çamaşırların tamamen alındığından emin misiniz? Bu işlemi onayladığınızda mevcut kullanım tamamlanacak ve varsa sıradaki öğrenciye kullanım hakkı verilecektir.")
+        rows(listOf(
+            Row("Boşaltmayı Onayla", "Fiziksel kontrol sonrası makineyi sıradakine aç", R.drawable.ic_check, "Onayla", green) {
+                runOperation("Boşaltmayı Onayla", "unload",
+                    "Makinenin içerisindeki çamaşırların tamamen alındığından emin misiniz? Bu işlemi onayladığınızda mevcut kullanım tamamlanacak ve varsa sıradaki öğrenciye kullanım hakkı verilecektir.")
+            }
+        ), compact = true)
         return
     }
-    if (lifecycle.isBlank()) operation("Bakıma Al", "maintenance", "Makine bakım tamamlanana kadar kullanıma kapatılacak.")
-    if (lifecycle == "MAINTENANCE") operation("Bakımı Tamamla", "activate", "Makine yeniden kullanıma açılacak.")
-    if (lifecycle != "INACTIVE") operation("Pasife Al", "deactivate", "Makine yeniden etkinleştirilene kadar kullanıma kapatılacak.")
-    if (lifecycle == "INACTIVE") operation("Tekrar Aktif Et", "activate", "Makine yeniden kullanıma açılacak.")
-    operation("Makineyi Sil", "archive", "Makine listeden kaldırılacak ve geçmiş kullanım kayıtları korunacak.", destructive = true)
+
+    val actions = mutableListOf<Row>()
+    if (lifecycle.isBlank()) {
+        actions += Row("Bakıma Al", "Bakım tamamlanana kadar kullanıma kapatır", R.drawable.ic_machine, "Bakım", amber) {
+            runOperation("Bakıma Al", "maintenance", "Makine bakım tamamlanana kadar kullanıma kapatılacak.")
+        }
+    }
+    if (lifecycle == "MAINTENANCE") {
+        actions += Row("Bakımı Tamamla", "Makineyi tekrar kullanıma açar", R.drawable.ic_check, "Aç", green) {
+            runOperation("Bakımı Tamamla", "activate", "Makine yeniden kullanıma açılacak.")
+        }
+    }
+    if (lifecycle != "INACTIVE") {
+        actions += Row("Pasife Al", "Geçici olarak listede pasif duruma alır", R.drawable.ic_shield, "Pasif", lightSlate) {
+            runOperation("Pasife Al", "deactivate", "Makine yeniden etkinleştirilene kadar kullanıma kapatılacak.")
+        }
+    }
+    if (lifecycle == "INACTIVE") {
+        actions += Row("Tekrar Aktif Et", "Makineyi yeniden öğrenci kullanımına açar", R.drawable.ic_check, "Aç", green) {
+            runOperation("Tekrar Aktif Et", "activate", "Makine yeniden kullanıma açılacak.")
+        }
+    }
+    rows(actions, compact = true)
+
+    section("Tehlikeli İşlem")
+    rows(listOf(
+        Row("Makineyi Sil", "Listeden kaldırır, yıkama geçmişi korunur", R.drawable.ic_fault, "Sil", pink) {
+            runOperation("Makineyi Sil", "archive", "Makine listeden kaldırılacak ve geçmiş kullanım kayıtları korunacak.")
+        }
+    ), compact = true)
 }
 
 internal fun MainActivity.adminQueue() {
@@ -138,36 +162,136 @@ internal fun MainActivity.faultList() {
 }
 
 internal fun MainActivity.members() {
-    val members = state.items("members")
-    stats(listOf(Triple(members.count { it.optString("status") == "ACTIVE" }.toString(), "Aktif üye", green),
-        Triple(members.count { it.optString("status") == "PENDING" }.toString(), "Onay bekliyor", lightSlate)))
-    val pending = members.filter { it.optString("status") == "PENDING" }
-    section("Onay bekleyenler")
-    rows(pending.map { item ->
-        Row(item.optString("name"), "Yeni üyelik talebi", R.drawable.ic_profile, "İncele", amber) {
-            if (model.offline) message("İşlem için internet bağlantısı gerekiyor.")
-            else choose("Üyelik başvurusu", listOf("Onayla", "Reddet")) { index ->
-                val decision = if (index == 0) "ACTIVE" else "REJECTED"
-                val action = if (index == 0) "onaylamak" else "reddetmek"
-                confirm("Üyelik kararı", "Bu üyelik başvurusunu $action istediğine emin misin?") {
-                    request("member", mapOf("uid" to item.optString("id"), "status" to decision))
-                }
+    val allMembers = state.items("members").sortedWith(
+        compareBy<JSONObject> {
+            when (it.optString("status")) {
+                "PENDING" -> 0
+                "ACTIVE" -> 1
+                "SUSPENDED" -> 2
+                else -> 3
             }
+        }.thenBy { it.optString("name").lowercase(java.util.Locale.forLanguageTag("tr")) }
+    )
+    val activeCount = allMembers.count { it.optString("status") == "ACTIVE" }
+    val pendingCount = allMembers.count { it.optString("status") == "PENDING" }
+    val suspendedCount = allMembers.count { it.optString("status") == "SUSPENDED" }
+    stats(listOf(
+        Triple(allMembers.size.toString(), "Toplam", lightSlate),
+        Triple(activeCount.toString(), "Aktif üye", green),
+        Triple(pendingCount.toString(), "Bekleyen", amber),
+    ))
+
+    val search = field("Öğrenci ara", "Ad veya soyad yaz")
+    val filterBar = LinearLayout(this)
+    add(ui.content, filterBar)
+    val listContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    add(ui.content, listContainer)
+
+    val filters = listOf("" to "Tümü", "ACTIVE" to "Aktif", "PENDING" to "Bekleyen", "SUSPENDED" to "Askıda")
+    fun countFor(code: String) = when (code) {
+        "" -> allMembers.size
+        "ACTIVE" -> activeCount
+        "PENDING" -> pendingCount
+        "SUSPENDED" -> suspendedCount
+        else -> 0
+    }
+
+    fun editMemberName(item: JSONObject) {
+        val input = android.widget.EditText(this).apply {
+            setText(item.optString("name"))
+            hint = "Ad Soyad"
+            setPadding(dp(18), dp(14), dp(18), dp(14))
         }
-    }, empty = "Onay bekleyen üye yok.")
-    section("Üyeler")
-    rows(members.filterNot { it in pending }.map { item ->
-        val status = item.optString("status")
-        val role = item.optString("role")
-        Row(item.optString("name"), if (role == "ADMIN") "Yetkili yönetici" else "Öğrenci", R.drawable.ic_profile,
-            when (status) { "ACTIVE" -> "Aktif"; "SUSPENDED" -> "Askıda"; else -> "Reddedildi" },
-            if (status == "ACTIVE") green else pink, click = if (role == "ADMIN") null else ({
-                if (model.offline) message("İşlem için internet bağlantısı gerekiyor.")
-                else choose("Üyeliği güncelle", listOf("Etkinleştir", "Askıya Al")) {
-                    request("member", mapOf("uid" to item.optString("id"), "status" to if (it == 0) "ACTIVE" else "SUSPENDED"))
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle("Öğrenci Adını Düzenle")
+            .setView(input)
+            .setNegativeButton("İptal", null)
+            .setPositiveButton("Kaydet") { _, _ ->
+                val nextName = input.text.toString().trim()
+                if (nextName.length < 3) message("En az 3 karakter ad soyad gir.")
+                else request("member", mapOf("uid" to item.optString("id"), "name" to nextName))
+            }
+            .show()
+    }
+
+    fun reload() {
+        val selectedFilter = if (filters.any { it.first == model.filter }) model.filter else ""
+        filterBar.removeAllViews()
+        for ((code, title) in filters) {
+            val activeChip = code == selectedFilter
+            filterBar.addView(text("$title (${countFor(code)})", 11, if (activeChip) Color.WHITE else navyTitle).apply {
+                minHeight = dp(42)
+                gravity = Gravity.CENTER
+                background = rounded(if (activeChip) navy else lightSlate, dp(16).toFloat())
+                setPadding(dp(4), 0, dp(4), 0)
+                setOnClickListener { model.filter = code; reload() }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) })
+        }
+
+        listContainer.removeAllViews()
+        val query = search.text.toString().trim().lowercase(java.util.Locale.forLanguageTag("tr"))
+        val visible = allMembers.filter { item ->
+            val st = item.optString("status")
+            val matchesStatus = selectedFilter.isBlank() || st == selectedFilter
+            val matchesQuery = query.isBlank() || item.optString("name").lowercase(java.util.Locale.forLanguageTag("tr")).contains(query)
+            matchesStatus && matchesQuery
+        }
+
+        val pending = visible.filter { it.optString("status") == "PENDING" }
+        val others = visible.filterNot { it.optString("status") == "PENDING" }
+
+        if (pending.isNotEmpty()) {
+            section("Onay bekleyenler (${pending.size})", parent = listContainer)
+            rows(pending.map { item ->
+                Row(item.optString("name"), "Yeni üyelik talebi", R.drawable.ic_profile, "İncele", amber) {
+                    if (model.offline) message("İşlem için internet bağlantısı gerekiyor.")
+                    else choose("Üyelik başvurusu", listOf("Onayla", "Reddet")) { index ->
+                        val decision = if (index == 0) "ACTIVE" else "REJECTED"
+                        val action = if (index == 0) "onaylamak" else "reddetmek"
+                        confirm("Üyelik kararı", "Bu üyelik başvurusunu $action istediğine emin misin?") {
+                            request("member", mapOf("uid" to item.optString("id"), "status" to decision))
+                        }
+                    }
                 }
-            }))
-    }, empty = "Henüz üye yok.")
+            }, parent = listContainer)
+        }
+
+        if (others.isNotEmpty() || pending.isEmpty()) {
+            section("Üyeler (${others.size})", parent = listContainer)
+            rows(others.map { item ->
+                val status = item.optString("status")
+                val role = item.optString("role")
+                val badge = when (status) {
+                    "ACTIVE" -> "Aktif"
+                    "SUSPENDED" -> "Askıda"
+                    else -> "Reddedildi"
+                }
+                Row(item.optString("name"), if (role == "ADMIN") "Yetkili yönetici" else "Öğrenci · İşlem için dokun",
+                    R.drawable.ic_profile, badge, if (status == "ACTIVE") green else pink,
+                    click = if (role == "ADMIN") null else ({
+                        if (model.offline) message("İşlem için internet bağlantısı gerekiyor.")
+                        else {
+                            val toggleLabel = if (status == "ACTIVE") "Askıya Al" else "Etkinleştir"
+                            val toggleStatus = if (status == "ACTIVE") "SUSPENDED" else "ACTIVE"
+                            choose(item.optString("name"), listOf("Ad Soyad Düzenle", toggleLabel, "Yurttan Çıkar (Üyeliği Sil)")) { idx ->
+                                when (idx) {
+                                    0 -> editMemberName(item)
+                                    1 -> confirm("Üyeliği güncelle", "${item.optString("name")} için '$toggleLabel' işlemi uygulansın mı?") {
+                                        request("member", mapOf("uid" to item.optString("id"), "status" to toggleStatus))
+                                    }
+                                    2 -> confirm("Üyeyi yurttan çıkar", "${item.optString("name")} yurt üyeliğinden çıkarılacak. Yıkama geçmişi korunur; isterse yeniden başvurabilir.") {
+                                        request("member", mapOf("uid" to item.optString("id"), "remove" to true))
+                                    }
+                                }
+                            }
+                        }
+                    }))
+            }, parent = listContainer, empty = if (query.isNotBlank()) "Aramaya uygun üye bulunamadı." else "Bu filtrede üye yok.")
+        }
+    }
+
+    search.doAfterTextChanged { reload() }
+    reload()
 }
 
 internal fun MainActivity.dormSettings() {

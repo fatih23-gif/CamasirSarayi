@@ -1,6 +1,6 @@
 const { advance, change, unloadReminderAt, anomalyAt } = require("./laundry");
 const { estimateWait, estimateQueueSchedule } = require("./wait-estimate");
-const { buildUsageSummary, coversUsage, fitsUsageSummary, usageReport } = require("./usage-statistics");
+const { buildUsageSummary, coversUsage, crowdForecast, fitsUsageSummary, usageReport } = require("./usage-statistics");
 const { randomUUID } = require("node:crypto");
 const { managerEmail, managerGrantId, managerGrantPath, isDormId, grantedDorms } = require("./manager-access");
 const { kykAccess, staffActions } = require("./kyk-access");
@@ -144,6 +144,7 @@ function snapshot(state, uid, now) {
       queueForecasts: Object.fromEntries(state.rooms.map(item => [
         item.id, estimateQueueSchedule(state.machines, state.queue, state.history, item.id, uid, now),
       ])),
+      crowdForecast: crowdForecast(state.usageSummary, state.history, now),
     }),
     history: active ? state.history.filter(item => fullAdmin || item.uid === uid) : [],
     faults: admin ? state.faults.map(({ uid: reporterId, ...item }) => ({
