@@ -27,6 +27,9 @@ internal fun MainActivity.machineForm() {
     val room = field("Çamaşırhane adı", "Örneğin: Bodrum Kat", roomName)
     val previous = machine?.optString("status") ?: "AVAILABLE"
     var status = previous
+    if (machine != null && machine.optBoolean("anomalySuspected")) {
+        notice("Otomatik tespit: Makine 2 saatten uzun süredir dolu/atıl durumda. Fiziksel kontrol veya arıza incelemesi önerilir.", pink)
+    }
     if (previous in listOf("CLAIMED", "RUNNING", "AWAITING_UNLOAD")) {
         room.isEnabled = false
         notice("Makine durumu: " + managedMachineLabel(previous))

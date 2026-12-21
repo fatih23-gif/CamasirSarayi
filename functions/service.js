@@ -1,4 +1,4 @@
-const { advance, change, unloadReminderAt } = require("./laundry");
+const { advance, change, unloadReminderAt, anomalyAt } = require("./laundry");
 const { estimateWait, estimateQueueSchedule } = require("./wait-estimate");
 const { buildUsageSummary, coversUsage, fitsUsageSummary, usageReport } = require("./usage-statistics");
 const { randomUUID } = require("node:crypto");
@@ -15,10 +15,15 @@ class ServiceError extends Error {
 function saveDorm(tx, path, state, before, reminderAllowed = () => false) {
   let next = null;
   for (const item of state.machines) {
-    const time = item.status === "RUNNING" ? item.end
-      : item.status === "CLAIMED" ? item.expires - (item.reminded ? 0 : 60000)
-      : reminderAllowed(item, item.uid) ? unloadReminderAt(item) : 0;
-    if (time > 0 && (next === null || time < next)) next = time;
+    const candidates = [
+      item.status === "RUNNING" ? item.end : 0,
+      item.status === "CLAIMED" ? item.expires - (item.reminded ? 0 : 60000) : 0,
+      reminderAllowed(item, item.uid) ? unloadReminderAt(item) : 0,
+      anomalyAt(item),
+    ];
+    for (const time of candidates) {
+      if (time > 0 && (next === null || time < next)) next = time;
+    }
   }
   if (next === null) delete state.nextChangeAt;
   else state.nextChangeAt = next;
@@ -32,7 +37,7 @@ function saveCatalog(tx, dormId, {name, city, district, active}) {
 function pushEvents(state, previousId, previousNear, now) {
   const boundary = state.inbox.findIndex(item => item.id === previousId);
   const fresh = state.inbox.slice(0, boundary < 0 ? state.inbox.length : boundary);
-  const events = fresh.filter(item => ["queue", "claim", "unloaded", "unload-reminder"].includes(item.kind));
+  const events = fresh.filter(item => ["queue", "claim", "unloaded", "unload-reminder", "anomaly-alert"].includes(item.kind));
   const counts = new Map();
   for (const entry of state.queue) {
     const position = (counts.get(entry.room) || 0) + 1;

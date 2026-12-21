@@ -52,9 +52,11 @@ internal fun MainActivity.openMachine(machine: JSONObject, page: String = if (ad
 }
 internal fun MainActivity.machineRow(machine: JSONObject): Row {
     val status = machine.optString("status")
-    val label = if (admin) managedMachineLabel(managedMachineStatus(machine)) else statusName(status)
-    return Row(machine.optString("name"), machineSummary(machine), R.drawable.ic_machine,
-        label, statusColor(status)) { openMachine(machine) }
+    val anomaly = admin && machine.optBoolean("anomalySuspected")
+    val label = if (anomaly) "Arıza şüphesi" else if (admin) managedMachineLabel(managedMachineStatus(machine)) else statusName(status)
+    val summary = if (anomaly) "${machineSummary(machine)} · >2 sa anormal durum" else machineSummary(machine)
+    return Row(machine.optString("name"), summary, R.drawable.ic_machine,
+        label, if (anomaly) pink else statusColor(status)) { openMachine(machine) }
 }
 
 internal fun MainActivity.home() {
@@ -106,6 +108,11 @@ internal fun MainActivity.home() {
         Triple(machines.count { it.optString("status") == "AVAILABLE" }.toString(), "Boş", lightSlate),
         Triple(machines.count { it.optString("status") == "RUNNING" }.toString(), "Çalışıyor", amber),
         Triple(machines.count { it.optString("status") == "AWAITING_UNLOAD" }.toString(), "Bekliyor", pink)), parent)
+    val anomalies = machines.count { it.optBoolean("anomalySuspected") }
+    if (anomalies > 0) {
+        rows(listOf(Row("Anormal Makine Şüphesi", "${anomalies} makine 2 saatten uzun süredir dolu/atıl · Kontrol et",
+            R.drawable.ic_fault, anomalies.toString(), pink) { route("machines") }), parent, compact = true)
+    }
     section("Hızlı İşlemler", parent = parent)
     val openFaults = state.items("faults").count { it.optString("status") == "Açık" }
     rows(listOf(

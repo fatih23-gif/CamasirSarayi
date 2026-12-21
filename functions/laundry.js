@@ -2,9 +2,21 @@ const { randomInt, randomUUID } = require("node:crypto");
 const { updateUsageSummary } = require("./usage-statistics");
 
 const minute = 60000;
+const anomalyThresholdMs = 120 * minute;
 function unloadReminderAt(machine) {
   return machine.status === "AWAITING_UNLOAD" && !machine.unloadRemindedAt &&
     machine.uid && Number.isFinite(machine.end) && machine.end > 0 ? machine.end + 10 * minute : 0;
+}
+function anomalyAt(machine) {
+  if (!machine || machine.anomalyAt || !machine.uid) return 0;
+  if (machine.status === "AWAITING_UNLOAD" && Number.isFinite(machine.end) && machine.end > 0) {
+    return machine.end + anomalyThresholdMs;
+  }
+  if (machine.status === "RUNNING" && Number.isFinite(machine.start) && machine.start > 0 &&
+      Number.isFinite(machine.end) && machine.end > machine.start + anomalyThresholdMs) {
+    return machine.start + anomalyThresholdMs;
+  }
+  return 0;
 }
 function requireRule(condition, message) {
   if (!condition) throw new Error(message);
@@ -46,6 +58,15 @@ function advance(state, now, reminderAllowed = () => false) {
         }
       }
     }
+    const anomalyDue = anomalyAt(machine);
+    if (anomalyDue && anomalyDue <= now) {
+      machine.anomalySuspected = true;
+      machine.anomalyAt = now;
+      machine.anomalyReason = machine.status === "AWAITING_UNLOAD" ? "IDLE_OVER_2H" : "LONG_RUNNING_OVER_2H";
+      notifyManagers(state, "Anormal makine şüphesi",
+        machine.name + " · 2 saatten uzun süredir dolu/atıl durumda. Fiziksel kontrol önerilir.",
+        now, "anomaly-alert", machine.id);
+    }
   }
   state.queue = state.queue.filter(entry => state.members[entry.uid]?.status === "ACTIVE");
   for (let index = 0; index < state.queue.length;) {
@@ -66,6 +87,9 @@ function advance(state, now, reminderAllowed = () => false) {
 }
 function release(machine) {
   delete machine.unloadRemindedAt;
+  delete machine.anomalySuspected;
+  delete machine.anomalyAt;
+  delete machine.anomalyReason;
   Object.assign(machine, { status: "AVAILABLE", uid: "", claimId: "", issuedAt: 0, expires: 0, end: 0, start: 0, minutes: 0, durationUpdates: [] });
 }
 function finishUnload(state, machine, now, maintainUsageSummary) {
@@ -262,4 +286,4 @@ function change(state, uid, action, args, now, joinCode, maintainUsageSummary = 
       throw new Error("Bilinmeyen işlem.");
   }
 }
-module.exports = { advance, change, unloadReminderAt };
+module.exports = { advance, change, unloadReminderAt, anomalyAt };

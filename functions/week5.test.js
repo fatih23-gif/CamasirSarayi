@@ -81,7 +81,7 @@ test("Cron servis akışı kontrol zamanını saklar ve FCM olayını yalnız bi
   assert.equal(events.length, 1);
   assert.equal(events[0][1].kind, "unload-reminder");
   assert.equal(events[0][1].uid, "student");
-  assert.equal(docs.get("dorms/test").nextChangeAt, undefined);
+  assert.equal(docs.get("dorms/test").nextChangeAt, docs.get("dorms/test").machines[0].end + 120 * minute);
 });
 
 
@@ -132,7 +132,7 @@ test("kapalı, bozuk veya kapsam dışı ayarda hatırlatma çıkmaz, diğer FCM
       reminderScope: scope,
     });
     assert.deepEqual(state.inbox.map(item => item.kind), ["wash-complete"]);
-    assert.equal(state.nextChangeAt, undefined);
+    assert.equal(state.nextChangeAt, end + 120 * minute);
   }
   const end = Date.now() - 11 * minute;
   const state = fixture(end);

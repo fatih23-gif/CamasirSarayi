@@ -18,8 +18,8 @@ export async function updatePush(store, auth, data) {
     if (await tx.get(retired)) return false;
     const dorm = await tx.get("dorms/" + dormId);
     const member = dorm?.members?.[auth.uid];
-    if (!dorm?.active || member?.role !== "STUDENT" || member.status !== "ACTIVE") return false;
-    tx.set(path, { installation, dormId, token, near: near === true, enabled: true });
+    if (!dorm?.active || !["STUDENT", "ADMIN"].includes(member?.role) || member.status !== "ACTIVE") return false;
+    tx.set(path, { installation, dormId, token, near: near === true, role: member.role, enabled: true });
     return true;
   });
 }
