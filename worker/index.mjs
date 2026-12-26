@@ -3,6 +3,7 @@ import service from "../functions/service.js";
 import { firestoreStore } from "./firestore.mjs";
 import { drainPush, pushBatchSize, updatePush } from "./push.mjs";
 import { requestBudget } from "./request-budget.mjs";
+import { createRateLimiter } from "./rate-limit.mjs";
 import { configuredUnloadReminderScope } from "./unload-reminder-scope.mjs";
 
 const { ServiceError, laundry, advanceDorms, indexLegacyUnloadStep, deleteAccount } = service;
@@ -73,8 +74,8 @@ async function readBody(request) {
   catch { throw new ServiceError("invalid-argument", "Geçersiz istek."); }
 }
 
-const response = (data, status = 200) => Response.json(data, {
-  status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+const response = (data, status = 200, extraHeaders = {}) => Response.json(data, {
+  status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...extraHeaders },
 });
 
 async function enrollmentIpKey(request, env, dormId) {
@@ -89,7 +90,8 @@ async function enrollmentIpKey(request, env, dormId) {
   return Buffer.from(digest).toString("hex");
 }
 
-export function createWorker(fetcher = fetch) {
+export function createWorker(fetcher = fetch, options = {}) {
+  const rateLimiter = options.rateLimiter || createRateLimiter(options.rateLimit);
   return {
     async fetch(request, env, ctx) {
       const budget = requestBudget(fetcher);
@@ -97,6 +99,15 @@ export function createWorker(fetcher = fetch) {
       const path = new URL(request.url).pathname;
       if (request.method === "GET" && path === "/health") {
         return response({ ok: Boolean(env.FIRESTORE_SERVICE_ACCOUNT && env.FIREBASE_API_KEY && env.ENROLLMENT_IP_SECRET) });
+      }
+      const clientIp = request.headers.get("CF-Connecting-IP");
+      const ipGate = rateLimiter.checkIp(clientIp);
+      if (!ipGate.ok) {
+        return response(
+          { error: { code: "resource-exhausted", message: "Çok fazla istek gönderildi. Lütfen biraz bekleyip tekrar dene." } },
+          429,
+          { "Retry-After": String(ipGate.retryAfter) },
+        );
       }
       if (request.method === "GET" && path === "/staff-dorms") {
         try {
@@ -136,6 +147,15 @@ export function createWorker(fetcher = fetch) {
         const data = await readBody(request);
         phase = "AUTH";
         const auth = await verifyAuth(request, env, fetchRequest);
+        const actionName = path === "/deleteAccount" ? "deleteAccount" : data?.action;
+        const userGate = rateLimiter.checkUserAction(auth.uid, actionName);
+        if (!userGate.ok) {
+          return response(
+            { error: { code: "resource-exhausted", message: "Aynı işlem çok sık tekrarlandı. Lütfen birkaç saniye bekle." } },
+            429,
+            { "Retry-After": String(userGate.retryAfter) },
+          );
+        }
         phase = "SERVICE";
         const store = firestoreStore(env, fetchRequest);
         if (path === "/laundry" && ["pushRegister", "pushUnregister"].includes(data?.action)) {

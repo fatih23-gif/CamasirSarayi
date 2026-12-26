@@ -4,6 +4,8 @@ import { generateKeyPairSync } from "node:crypto";
 import { requestBudget } from "../worker/request-budget.mjs";
 import { firestoreStore } from "../worker/firestore.mjs";
 import { classifyFcmFailure, drainPush } from "../worker/push.mjs";
+import { createRateLimiter } from "../worker/rate-limit.mjs";
+import { createWorker } from "../worker/index.mjs";
 import service from "./service.js";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048,
@@ -269,4 +271,46 @@ test("FCM 400/403/404 kalıcı durur, 429/503 geçici olarak lastStatus ile tekr
   await drainPush(store, env, fetcher, ["flaky"], retryAt);
   assert.equal(flakyCalls, 2);
   assert.equal(store.docs.has("pushOutbox/flaky"), false);
+});
+
+test("hız sınırlayıcı IP taşmasını, tekrarlı yazmayı ve kullanıcı yazma sınırını engeller", () => {
+  let clock = 1_000_000;
+  const limiter = createRateLimiter({ now: () => clock, ipLimit: 3, userWriteLimit: 2, windowMs: 60_000, repeatCooldownMs: 2_000 });
+  assert.equal(limiter.checkIp("198.51.100.10").ok, true);
+  assert.equal(limiter.checkIp("198.51.100.10").ok, true);
+  assert.equal(limiter.checkIp("198.51.100.10").ok, true);
+  const ipBlocked = limiter.checkIp("198.51.100.10");
+  assert.equal(ipBlocked.ok, false);
+  assert.ok(ipBlocked.retryAfter >= 1);
+
+  assert.equal(limiter.checkUserAction("u1", "status").ok, true);
+  assert.equal(limiter.checkUserAction("u1", "status").ok, true);
+  assert.equal(limiter.checkUserAction("u1", "join").ok, true);
+  assert.equal(limiter.checkUserAction("u1", "join").ok, false);
+  clock += 2_500;
+  assert.equal(limiter.checkUserAction("u1", "join").ok, true);
+  clock += 2_500;
+  assert.equal(limiter.checkUserAction("u1", "leave").ok, false);
+  clock += 60_000;
+  assert.equal(limiter.checkIp("198.51.100.10").ok, true);
+  assert.equal(limiter.checkUserAction("u1", "leave").ok, true);
+});
+
+test("Worker IP hız sınırında kimlik doğrulamaya gitmeden 429 ve Retry-After döner", async () => {
+  let fetched = 0;
+  const worker = createWorker(async () => {
+    fetched++;
+    return Response.json({ error: { message: "INVALID_ID_TOKEN" } }, { status: 400 });
+  }, { rateLimit: { ipLimit: 1, windowMs: 60_000 } });
+  const makeReq = () => new Request("https://worker.example/laundry", {
+    method: "POST",
+    headers: { "CF-Connecting-IP": "203.0.113.5", "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "status" }),
+  });
+  const first = await worker.fetch(makeReq(), env);
+  assert.equal(first.status, 401);
+  const second = await worker.fetch(makeReq(), env);
+  assert.equal(second.status, 429);
+  assert.ok(Number(second.headers.get("Retry-After")) >= 1);
+  assert.equal(fetched, 0);
 });

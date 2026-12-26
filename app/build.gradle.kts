@@ -18,13 +18,21 @@ android {
         applicationId = "com.camasirsarayi.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 15
-        versionName = "1.13"
+        versionCode = 16
+        versionName = "1.14"
         buildConfigField("String", "LAUNDRY_WORKER_URL", "\"$laundryWorkerUrl\"")
     }
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
         }
     }
     buildFeatures {
