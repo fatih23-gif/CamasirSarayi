@@ -129,7 +129,10 @@ internal fun MainActivity.adminQueue() {
     val entries = state.items("queue").filter { it.optString("room") == activeRoom() }
     val claims = machines.filter { it.optString("room") == activeRoom() && it.optString("status") == "CLAIMED" }
     val names = state.items("members").associate { it.optString("id") to it.optString("name") }
-    notice("${entries.size} öğrenci\nAktif bekleme sırası")
+    stats(listOf(
+        Triple(entries.size.toString(), "Sırada Bekleyen Öğrenci Sayısı", lightSlate),
+        Triple(claims.size.toString(), "Aktif Kullanım Hakkı Sayısı", green),
+    ))
     section("Bekleyen öğrenciler")
     rows(entries.mapIndexed { index, item ->
         Row("${index + 1}. ${item.optString("name")}", "Katılım ${clock(item.optLong("at"))}", R.drawable.ic_profile)
@@ -146,9 +149,19 @@ internal fun MainActivity.faultList() {
     val statuses = listOf("Açık", "İncelenen", "Çözülen")
     val selected = model.filter.ifBlank { statuses.first() }
     val reports = state.items("faults")
-    button("${selected} (${reports.count { it.optString("status") == selected }})", lightSlate, navyTitle) {
-        choose("Bildirim durumu", statuses) { model.filter = statuses[it]; render() }
+    val chipBar = LinearLayout(this)
+    for ((index, st) in statuses.withIndex()) {
+        val active = st == selected
+        val count = reports.count { it.optString("status") == st }
+        chipBar.addView(text("$st ($count)", 12, if (active) Color.WHITE else navyTitle).apply {
+            minHeight = dp(42)
+            gravity = Gravity.CENTER
+            background = rounded(if (active) navy else lightSlate, dp(16).toFloat())
+            setPadding(dp(6), 0, dp(6), 0)
+            setOnClickListener { model.filter = st; render() }
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = dp(6) })
     }
+    add(ui.content, chipBar, 10)
     rows(reports.filter { it.optString("status") == selected }.map { item ->
         Row(item.optString("name"), "${item.optString("description")}\n${item.optString("reporter")} · ${date(item.optLong("at"))}",
             R.drawable.ic_fault, selected, pink) {
@@ -158,7 +171,14 @@ internal fun MainActivity.faultList() {
             }
         }
     }, empty = "Bu durumda arıza bildirimi yok.")
-    notice("Makine yönetiminden arızalı bir makineyi kullanım dışı bırakabilirsin.")
+    if (emeraldTheme) {
+        add(ui.content, text("İpucu: Makine yönetiminden arızalı bir makineyi tek dokunuşla bakıma veya pasife alabilirsin.", 13, Color.WHITE).apply {
+            background = rounded(navy, dp(16).toFloat())
+            setPadding(dp(15), dp(14), dp(15), dp(14))
+        }, 14)
+    } else {
+        notice("Makine yönetiminden arızalı bir makineyi kullanım dışı bırakabilirsin.")
+    }
 }
 
 internal fun MainActivity.members() {

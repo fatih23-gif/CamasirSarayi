@@ -671,10 +671,12 @@ internal fun MainActivity.pending() {
 }
 
 internal fun MainActivity.profile() {
-    icon(R.drawable.ic_profile, 70)
-    center(member.optString("name"), 25, getColor(R.color.ink))
+    val displayName = capitalizeWordsTr(member.optString("name").ifBlank { if (admin) "Yurt Yöneticisi" else "Öğrenci" })
+    val dormLabel = formatDormName(state.optString("dorm"))
+    avatar(displayName, 70)
+    center(displayName, 24, getColor(R.color.ink))
     center(repo.auth?.currentUser?.email ?: model.email)
-    center(if (operationsStaff) "Çamaşırhane Personeli" else if (admin) "Yetkili Yönetici" else state.optString("dorm"))
+    center(if (operationsStaff) "Çamaşırhane Personeli" else if (admin) "Yetkili Yönetici" else dormLabel)
     if (admin && !demo) {
         val account = repo.auth?.currentUser
         if (account != null && !account.isEmailVerified) {
@@ -688,15 +690,20 @@ internal fun MainActivity.profile() {
         }
     }
     rows(listOfNotNull(
-        if (operationsStaff) null else Row(if (admin) "Yurt Bilgileri" else "Yurt üyeliğim", state.optString("dorm"), R.drawable.ic_building) {
-            if (admin) route("settings") else choose("Yurt üyeliğim", listOf(state.optString("dorm") + " · Aktif")) {}
+        if (operationsStaff) null else Row(if (admin) "Yurt Bilgileri" else "Yurt üyeliğim", dormLabel, R.drawable.ic_building) {
+            if (admin) route("settings") else choose("Yurt üyeliğim", listOf("$dormLabel · Aktif")) {}
         },
         if (operationsStaff) null else Row(if (admin) "Yurt Üyelikleri" else "Kullanım Geçmişi", "", if (admin) R.drawable.ic_queue else R.drawable.ic_history) {
             route(if (admin) "members" else "history")
         },
-        Row("Görünüm", "Sistem, açık veya koyu", R.drawable.ic_home) {
-            choose("Görünüm", listOf("Sistem", "Açık", "Koyu")) {
-                setNightPreference(listOf(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM, AppCompatDelegate.MODE_NIGHT_NO, AppCompatDelegate.MODE_NIGHT_YES)[it])
+        Row("Görünüm", if (emeraldTheme) "Zümrüt aktif · Sistem, açık, koyu veya zümrüt" else "Sistem, açık, koyu veya zümrüt", R.drawable.ic_home) {
+            choose("Görünüm", listOf("Sistem", "Açık", "Koyu", "Zümrüt")) {
+                when (it) {
+                    0 -> setAppearancePreference(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM, false)
+                    1 -> setAppearancePreference(AppCompatDelegate.MODE_NIGHT_NO, false)
+                    2 -> setAppearancePreference(AppCompatDelegate.MODE_NIGHT_YES, false)
+                    else -> setAppearancePreference(AppCompatDelegate.MODE_NIGHT_NO, true)
+                }
             }
         },
         Row("Bildirimler", "Uygulama içi bildirim kutusu", R.drawable.ic_bell) { route("notifications") },

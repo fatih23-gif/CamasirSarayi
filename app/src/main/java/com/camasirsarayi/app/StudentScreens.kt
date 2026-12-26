@@ -67,9 +67,11 @@ internal fun MainActivity.home() {
         admin -> "YÖNETİM PANELİ"
         else -> studentGreeting(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
     }
+    val heroBox = (home.root as android.view.ViewGroup).getChildAt(0)
+    if (emeraldTheme) heroBox.setBackgroundResource(R.drawable.hero_emerald)
     val firstName = capitalizeWordsTr(member.optString("name", "Öğrenci").trim().substringBefore(' ').ifBlank { "Öğrenci" })
     home.greeting.text = if (admin && !operationsStaff) "Hoş geldin, Yönetici" else "Merhaba, ${firstName}"
-    home.dorm.text = state.optString("dorm")
+    home.dorm.text = formatDormName(state.optString("dorm"))
     home.bell.isVisible = !admin
     home.bell.background = rounded(0x33FFFFFF, dp(14).toFloat(), 0x55FFFFFF)
     home.bell.setOnClickListener { route("notifications") }
@@ -110,8 +112,15 @@ internal fun MainActivity.home() {
         if (!model.offline && crowd != null && crowd.optBoolean("ready")) {
             val rec = crowd.optString("recommendation")
             if (rec.isNotBlank()) {
-                val tone = if (crowd.optBoolean("isNowBusy")) amber else green
-                notice("Yoğunluk Tahmini · En İyi Zaman\n${rec}", tone, parent)
+                if (emeraldTheme) {
+                    add(parent, text("Yoğunluk Tahmini · En İyi Zaman\n${rec}", 13, Color.WHITE).apply {
+                        background = rounded(navy, dp(16).toFloat())
+                        setPadding(dp(15), dp(14), dp(15), dp(14))
+                    }, 14)
+                } else {
+                    val tone = if (crowd.optBoolean("isNowBusy")) amber else green
+                    notice("Yoğunluk Tahmini · En İyi Zaman\n${rec}", tone, parent)
+                }
             }
         }
         return
@@ -168,7 +177,7 @@ internal fun MainActivity.roomPicker(action: () -> Unit) {
 internal fun MainActivity.machineList() {
     if (model.offline) notice("Çevrimdışısın\nBu bilgiler eski olabilir.", pink)
     roomPicker { render() }
-    val search = field("Makine ara")
+    val search = field("Makine ara", "Makine adı veya numarası ara...")
     val baseStatuses = listOf("", "AVAILABLE", "RUNNING", "AWAITING_UNLOAD", "OUT_OF_SERVICE", "CLAIMED")
     val statuses = if (admin) baseStatuses + listOf("MAINTENANCE", "INACTIVE") else baseStatuses
     fun label(status: String) = if (status.isBlank()) "Tümü" else if (admin) managedMachineLabel(status) else statusName(status)

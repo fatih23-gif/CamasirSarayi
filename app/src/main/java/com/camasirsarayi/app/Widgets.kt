@@ -26,12 +26,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-internal val navy = Color.rgb(24, 52, 86)
-internal val lightSlate = Color.rgb(237, 242, 248)
-internal val green = Color.rgb(221, 246, 235)
+internal var emeraldTheme: Boolean = false
+internal val navy get() = if (emeraldTheme) Color.rgb(11, 93, 99) else Color.rgb(24, 52, 86)
+internal val lightSlate get() = if (emeraldTheme) Color.rgb(227, 243, 242) else Color.rgb(237, 242, 248)
+internal val green get() = if (emeraldTheme) Color.rgb(220, 245, 242) else Color.rgb(221, 246, 235)
 internal val amber = Color.rgb(255, 239, 219)
 internal val pink = Color.rgb(252, 232, 235)
-internal val navyTitle = Color.rgb(20, 44, 80)
+internal val navyTitle get() = if (emeraldTheme) Color.rgb(13, 59, 62) else Color.rgb(20, 44, 80)
 
 internal fun EditText.formError(message: String) {
     val box = parent?.parent as? TextInputLayout
@@ -149,7 +150,8 @@ internal fun MainActivity.field(label: String, hint: String = "", value: String 
 internal fun MainActivity.section(title: String, link: String = "", parent: LinearLayout = ui.content, action: () -> Unit = {}) {
     val line = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(36) }
     line.addView(text(title, 16), LinearLayout.LayoutParams(0, -2, 1f))
-    if (link.isNotBlank()) line.addView(text(link, 12, getColor(R.color.muted)).apply {
+    if (link.isNotBlank()) line.addView(text(link, 12, if (emeraldTheme) Color.rgb(21, 154, 156) else getColor(R.color.muted)).apply {
+        if (emeraldTheme) setTypeface(null, Typeface.BOLD)
         gravity = Gravity.CENTER
         minHeight = dp(48)
         setPadding(dp(8), 0, 0, 0)
@@ -203,17 +205,32 @@ private fun bindRow(binding: ItemRowBinding, row: Row) {
         detail.isVisible = row.detail.isNotBlank()
         icon.setImageResource(row.icon)
         val tint = when (row.color) {
-            green -> Color.rgb(0, 126, 94)
+            green -> if (emeraldTheme) Color.rgb(11, 122, 117) else Color.rgb(0, 126, 94)
             amber -> Color.rgb(177, 92, 0)
             pink -> Color.rgb(192, 28, 54)
             else -> navy
         }
         icon.imageTintList = ColorStateList.valueOf(tint)
-        icon.background = rounded(row.color, icon.resources.displayMetrics.density * 12)
+        icon.background = rounded(if (emeraldTheme && row.color == lightSlate) Color.rgb(220, 245, 242) else row.color, icon.resources.displayMetrics.density * 12)
         badge.isVisible = row.badge.isNotBlank()
         badge.text = row.badge
-        badge.setTextColor(tint)
-        badge.background = rounded(row.color, icon.resources.displayMetrics.density * 8)
+        val strongEmeraldBadge = emeraldTheme && (row.color == green || row.badge == "Boş" || row.badge == "Yeni")
+        badge.setTextColor(if (strongEmeraldBadge) Color.WHITE else tint)
+        badge.background = rounded(if (strongEmeraldBadge) Color.rgb(15, 139, 125) else row.color, icon.resources.displayMetrics.density * 8)
+        if (emeraldTheme) {
+            root.setCardBackgroundColor(Color.WHITE)
+            root.cardElevation = icon.resources.displayMetrics.density * 1.5f
+            root.strokeColor = if (row.color == pink) Color.rgb(248, 204, 213) else Color.rgb(211, 234, 232)
+            accent.isVisible = true
+            accent.setBackgroundColor(when (row.color) {
+                pink -> Color.rgb(220, 38, 38)
+                amber -> Color.rgb(217, 119, 6)
+                else -> Color.rgb(21, 154, 156)
+            })
+        } else {
+            accent.isVisible = false
+            root.cardElevation = 0f
+        }
         chevron.isVisible = row.click != null
         root.setOnClickListener(if (row.click == null) null else View.OnClickListener { row.click.invoke() })
     }
@@ -227,13 +244,22 @@ internal fun MainActivity.stats(values: List<Triple<String, String, Int>>, paren
         val valueSize = if (rowItems.size >= 3) 22 else 25
         for ((index, triple) in rowItems.withIndex()) {
             val (value, title, fill) = triple
+            val cardFill = if (emeraldTheme) Color.WHITE else fill
+            val cardStroke = if (emeraldTheme) Color.rgb(211, 234, 232) else getColor(R.color.line)
+            val valColor = if (!emeraldTheme) navyTitle else when (fill) {
+                green -> Color.rgb(15, 139, 125)
+                amber -> Color.rgb(217, 119, 6)
+                pink -> Color.rgb(220, 38, 38)
+                else -> Color.rgb(29, 111, 165)
+            }
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 minimumHeight = dp(82)
                 setPadding(dp(8), dp(10), dp(8), dp(10))
-                background = rounded(fill, dp(15).toFloat(), getColor(R.color.line))
-                addView(text(value, valueSize, navyTitle).apply {
+                if (emeraldTheme) elevation = dp(2).toFloat()
+                background = rounded(cardFill, dp(15).toFloat(), cardStroke)
+                addView(text(value, valueSize, valColor).apply {
                     gravity = Gravity.CENTER
                     setTypeface(null, Typeface.BOLD)
                 })
@@ -254,6 +280,35 @@ internal fun capitalizeWordsTr(raw: String): String {
     return raw.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ") { word ->
         word.lowercase(tr).replaceFirstChar { it.titlecase(tr) }
     }
+}
+
+internal fun formatDormName(raw: String): String {
+    val tr = Locale.forLanguageTag("tr")
+    val upperAcronyms = setOf("kyk", "gsb", "t.c.", "tc")
+    return raw.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ") { word ->
+        val low = word.lowercase(tr)
+        if (low in upperAcronyms) low.uppercase(tr) else low.replaceFirstChar { it.titlecase(tr) }
+    }
+}
+
+internal fun MainActivity.avatar(name: String, sizeDp: Int = 72, parent: LinearLayout = ui.content) {
+    val tr = Locale.forLanguageTag("tr")
+    val parts = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val initials = when {
+        parts.size >= 2 -> (parts.first().take(1) + parts.last().take(1)).uppercase(tr)
+        parts.size == 1 -> parts.first().take(2).uppercase(tr)
+        else -> "ÇS"
+    }
+    val badge = text(initials, 24, Color.WHITE).apply {
+        gravity = Gravity.CENTER
+        setTypeface(null, Typeface.BOLD)
+        background = rounded(navy, dp(sizeDp / 2).toFloat())
+    }
+    parent.addView(badge, LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)).apply {
+        gravity = Gravity.CENTER_HORIZONTAL
+        topMargin = dp(10)
+        bottomMargin = dp(10)
+    })
 }
 
 internal fun MainActivity.message(value: String) { Toast.makeText(this, value, Toast.LENGTH_LONG).show() }

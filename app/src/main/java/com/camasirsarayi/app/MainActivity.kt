@@ -55,14 +55,40 @@ class MainActivity : AppCompatActivity() {
     internal fun queueNotificationSettings() {
         if (demo || BuildConfig.LAUNDRY_WORKER_URL.isBlank()) return
         if (!queuePush.allowed()) {
-            notice("Bildirimler kapalı. Sıra ve makine bildirimlerini almak için ayarlardan bildirim iznini açabilirsiniz.")
-            button("Ayarlar’dan aç", lightSlate, navyTitle) { startActivity(queuePush.settingsIntent()) }
-            if (android.os.Build.VERSION.SDK_INT >= 33 && !settings.getBoolean("queue_permission_requested", false)) {
-                button("Bildirim izni ver", lightSlate, navyTitle) {
-                    settings.edit().putBoolean("queue_permission_requested", true).apply()
-                    notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                }
+            val card = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                background = rounded(lightSlate, dp(16).toFloat(), if (emeraldTheme) android.graphics.Color.rgb(197, 229, 227) else getColor(R.color.line))
+                setPadding(dp(14), dp(12), dp(14), dp(12))
             }
+            card.addView(text("Bildirimler kapalı", 13, navyTitle).apply { setTypeface(null, android.graphics.Typeface.BOLD) })
+            card.addView(text("Sıra ve makine bildirimlerini almak için izin verebilirsin.", 12, getColor(R.color.muted)).apply { setPadding(0, dp(2), 0, dp(10)) })
+            val actions = android.widget.LinearLayout(this)
+            val canAsk = android.os.Build.VERSION.SDK_INT >= 33 && !settings.getBoolean("queue_permission_requested", false)
+            if (canAsk) {
+                actions.addView(com.google.android.material.button.MaterialButton(this).apply {
+                    text = "Bildirim İzni Ver"
+                    isAllCaps = false
+                    minHeight = dp(40)
+                    cornerRadius = dp(12)
+                    backgroundTintList = android.content.res.ColorStateList.valueOf(navy)
+                    setTextColor(android.graphics.Color.WHITE)
+                    setOnClickListener {
+                        settings.edit().putBoolean("queue_permission_requested", true).apply()
+                        notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }, android.widget.LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
+            }
+            actions.addView(com.google.android.material.button.MaterialButton(this).apply {
+                text = "Ayarlar’dan Aç"
+                isAllCaps = false
+                minHeight = dp(40)
+                cornerRadius = dp(12)
+                backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.card))
+                setTextColor(navyTitle)
+                setOnClickListener { startActivity(queuePush.settingsIntent()) }
+            }, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+            card.addView(actions)
+            add(ui.content, card, 12)
         } else {
             button(if (queuePush.near) "Yaklaşma hatırlatmasını kapat" else "Sıram yaklaşınca haber ver", lightSlate, navyTitle) {
                 queuePush.near = !queuePush.near
@@ -118,7 +144,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        AppCompatDelegate.setDefaultNightMode(settings.getInt("theme", AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM))
+        emeraldTheme = settings.getBoolean("emerald", false)
+        val nightMode = if (emeraldTheme) AppCompatDelegate.MODE_NIGHT_NO else settings.getInt("theme", AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+        AppCompatDelegate.setDefaultNightMode(nightMode)
         super.onCreate(savedInstanceState)
         repo = LaundryRepository(applicationContext)
         QueuePush.createChannel(this)
@@ -127,6 +155,7 @@ class MainActivity : AppCompatActivity() {
             model.appleDeletion = savedInstanceState.getBoolean("appleDeletion")
         }
         ui = ActivityMainBinding.inflate(layoutInflater)
+        if (emeraldTheme) applyEmeraldChrome()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(ui.root)
         ViewCompat.setOnApplyWindowInsetsListener(ui.root) { view, insets ->
@@ -452,8 +481,34 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyEmeraldChrome() {
+        val pageBg = android.graphics.Color.rgb(243, 250, 249)
+        val darkTeal = android.graphics.Color.rgb(13, 59, 62)
+        val activeTeal = android.graphics.Color.rgb(21, 154, 156)
+        val mutedTeal = android.graphics.Color.rgb(148, 191, 194)
+        ui.root.setBackgroundColor(pageBg)
+        ui.title.setTextColor(darkTeal)
+        ui.back.setTextColor(darkTeal)
+        ui.navCard.setCardBackgroundColor(darkTeal)
+        ui.navCard.strokeColor = darkTeal
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        val navTint = android.content.res.ColorStateList(states, intArrayOf(android.graphics.Color.WHITE, mutedTeal))
+        ui.nav.itemIconTintList = navTint
+        ui.nav.itemTextColor = navTint
+        ui.nav.itemActiveIndicatorColor = android.content.res.ColorStateList.valueOf(activeTeal)
+    }
+
     internal fun setNightPreference(mode: Int) {
-        settings.edit().putInt("theme", mode).apply()
-        AppCompatDelegate.setDefaultNightMode(mode)
+        setAppearancePreference(mode, false)
+    }
+
+    internal fun setAppearancePreference(mode: Int, emerald: Boolean) {
+        val prevEmerald = settings.getBoolean("emerald", false)
+        val prevMode = settings.getInt("theme", AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+        val effectiveMode = if (emerald) AppCompatDelegate.MODE_NIGHT_NO else mode
+        settings.edit().putInt("theme", effectiveMode).putBoolean("emerald", emerald).apply()
+        emeraldTheme = emerald
+        AppCompatDelegate.setDefaultNightMode(effectiveMode)
+        if (prevEmerald != emerald || prevMode == effectiveMode) recreate()
     }
 }
