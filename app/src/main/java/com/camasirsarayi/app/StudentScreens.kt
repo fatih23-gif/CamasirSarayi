@@ -67,14 +67,13 @@ internal fun MainActivity.home() {
         admin -> "YÖNETİM PANELİ"
         else -> studentGreeting(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
     }
-    val firstName = member.optString("name", "Öğrenci").substringBefore(' ')
+    val firstName = capitalizeWordsTr(member.optString("name", "Öğrenci").trim().substringBefore(' ').ifBlank { "Öğrenci" })
     home.greeting.text = if (admin && !operationsStaff) "Hoş geldin, Yönetici" else "Merhaba, ${firstName}"
     home.dorm.text = state.optString("dorm")
     home.bell.isVisible = !admin
     home.bell.background = rounded(0x33FFFFFF, dp(14).toFloat(), 0x55FFFFFF)
     home.bell.setOnClickListener { route("notifications") }
     val parent = home.sections
-    val statuses = listOf("AVAILABLE", "RUNNING", "AWAITING_UNLOAD", "OUT_OF_SERVICE")
     if (operationsStaff) {
         rows(listOf(
             Row("Makine Yönetimi", "Makine durumları ve düzenleme") { route("machines") },
@@ -85,7 +84,12 @@ internal fun MainActivity.home() {
     }
     if (!admin) {
         section("Makine Durumları", "Tümünü Gör", parent) { route("machines") }
-        stats(statuses.map { status -> Triple(machines.count { it.optString("status") == status }.toString(), statusName(status), statusColor(status)) }, parent)
+        stats(listOf(
+            Triple(machines.count { it.optString("status") == "AVAILABLE" }.toString(), "Kullanıma Hazır Makineler", green),
+            Triple(machines.count { it.optString("status") == "RUNNING" }.toString(), "Yıkama Yapan Makineler", lightSlate),
+            Triple(machines.count { it.optString("status") == "AWAITING_UNLOAD" }.toString(), "Boşaltılmayı Bekleyen Makineler", amber),
+            Triple(machines.count { it.optString("status") == "OUT_OF_SERVICE" }.toString(), "Arızalı Makineler", pink),
+        ), parent)
         if (model.offline) notice("Son görüntülenen bilgiler eski olabilir.", pink, parent)
         section("Makineler", "Tümünü Gör", parent) { route("machines") }
         rows(machines.take(3).map(::machineRow), parent, "Yurda henüz makine eklenmemiş.", compact = true)
@@ -112,10 +116,13 @@ internal fun MainActivity.home() {
         }
         return
     }
-    stats(listOf(Triple(machines.size.toString(), "Toplam", green),
-        Triple(machines.count { it.optString("status") == "AVAILABLE" }.toString(), "Boş", lightSlate),
-        Triple(machines.count { it.optString("status") == "RUNNING" }.toString(), "Çalışıyor", amber),
-        Triple(machines.count { it.optString("status") == "AWAITING_UNLOAD" }.toString(), "Bekliyor", pink)), parent)
+    section("Makine Durumları", "Tümünü Gör", parent) { route("machines") }
+    stats(listOf(
+        Triple(machines.size.toString(), "Toplam Makine Sayısı", green),
+        Triple(machines.count { it.optString("status") == "AVAILABLE" }.toString(), "Kullanıma Hazır Makineler", lightSlate),
+        Triple(machines.count { it.optString("status") == "RUNNING" }.toString(), "Yıkama Yapan Makineler", amber),
+        Triple(machines.count { it.optString("status") == "AWAITING_UNLOAD" }.toString(), "Boşaltılmayı Bekleyen Makineler", pink),
+    ), parent)
     val anomalies = machines.count { it.optBoolean("anomalySuspected") }
     if (anomalies > 0) {
         rows(listOf(Row("Anormal Makine Şüphesi", "${anomalies} makine 2 saatten uzun süredir dolu/atıl · Kontrol et",
@@ -135,8 +142,11 @@ internal fun MainActivity.home() {
     val today = state.items("history").filter { date(it.optLong("at")).substringBefore('·') == date(now).substringBefore('·') }
     val average = if (today.isEmpty()) "—" else "${today.map { it.optInt("minutes") }.average().toInt()} dk"
     val notices = state.items("faults").count { date(it.optLong("at")).substringBefore('·') == date(now).substringBefore('·') }
-    stats(listOf(Triple(today.size.toString(), "Yıkama", getColor(R.color.card).let { if (it == Color.WHITE) it else lightSlate }),
-        Triple(average, "Ort. süre", lightSlate), Triple(notices.toString(), "Bildirim", pink)), parent)
+    stats(listOf(
+        Triple(today.size.toString(), "Bugün Tamamlanan Yıkamalar", getColor(R.color.card).let { if (it == Color.WHITE) it else lightSlate }),
+        Triple(average, "Ortalama Yıkama Süresi", lightSlate),
+        Triple(notices.toString(), "Bugün Bildirilen Arızalar", pink),
+    ), parent)
     val broken = machines.count { it.optString("status") == "OUT_OF_SERVICE" }
     center("${state.items("members").count { it.optString("status") == "ACTIVE" }} aktif üye · ${broken} arızalı makine", 12, parent = parent)
 }
@@ -219,8 +229,8 @@ internal fun MainActivity.machineDetail() {
     notice(statusName(status) + " · " + machineSummary(machine), statusColor(status))
     if (status == "RUNNING") {
         timerCard("Tahmini kalan süre", machine.optLong("end"), machine.optLong("end") - machine.optLong("start"))
-        stats(listOf(Triple(clock(machine.optLong("start")), "Başlangıç", lightSlate),
-            Triple(clock(machine.optLong("end")), "Tahmini bitiş", lightSlate)))
+        stats(listOf(Triple(clock(machine.optLong("start")), "Yıkamanın Başlama Saati", lightSlate),
+            Triple(clock(machine.optLong("end")), "Tahmini Yıkama Bitiş Saati", lightSlate)))
     }
     if (status == "AVAILABLE") {
         val waiting = state.items("queue").any { it.optString("room") == machine.optString("room") }
@@ -272,7 +282,7 @@ internal fun MainActivity.studentQueue() {
         }
     } else {
         queueWaitEstimate(activeRoom())
-        stats(listOf(Triple(count.toString(), "Bekleyen öğrenci", lightSlate), Triple("5 dk", "Kullanım hakkı", green)))
+        stats(listOf(Triple(count.toString(), "Sırada Bekleyen Öğrenci Sayısı", lightSlate), Triple("5 dk", "Kalan Yıkama Hakkınız", green)))
         notice("Ortak sıra katılma zamanına göre ilerler. Uygun bir makine boşaldığında sıradaki öğrenciye atanır.")
         button("Sıraya Katıl", online = true) {
             confirm("Sıraya katıl", "Sıran geldiğinde kullanımı başlatmak için 5 dakikan olacak.") {
@@ -443,8 +453,8 @@ internal fun MainActivity.activeWash() {
         notice("Onaydan sonra makine sıradaki öğrenciye sunulur.")
     } else {
         timerCard("TAHMİNİ KALAN SÜRE", machine.optLong("end"), machine.optLong("end") - machine.optLong("start"))
-        stats(listOf(Triple(clock(machine.optLong("start")), "Başlangıç", lightSlate),
-            Triple(clock(machine.optLong("end")), "Tahmini bitiş", lightSlate)))
+        stats(listOf(Triple(clock(machine.optLong("start")), "Yıkamanın Başlama Saati", lightSlate),
+            Triple(clock(machine.optLong("end")), "Tahmini Yıkama Bitiş Saati", lightSlate)))
         button("Süreyi Güncelle", lightSlate, navyTitle, online = true) { openMachine(machine, "duration") }
     }
 }

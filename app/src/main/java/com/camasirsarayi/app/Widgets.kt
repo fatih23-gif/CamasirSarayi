@@ -220,20 +220,40 @@ private fun bindRow(binding: ItemRowBinding, row: Row) {
 }
 
 internal fun MainActivity.stats(values: List<Triple<String, String, Int>>, parent: LinearLayout = ui.content) {
-    val line = LinearLayout(this)
-    for ((index, triple) in values.withIndex()) {
-        val (value, title, fill) = triple
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            minimumHeight = dp(76)
-            background = rounded(fill, dp(15).toFloat(), getColor(R.color.line))
-            addView(text(value, if (values.size > 4) 19 else 25, navyTitle).apply { gravity = Gravity.CENTER })
-            addView(text(title, 11, navyTitle).apply { gravity = Gravity.CENTER })
+    val rowsList = if (values.size == 4) values.chunked(2) else listOf(values)
+    for ((rowIndex, rowItems) in rowsList.withIndex()) {
+        val line = LinearLayout(this)
+        val titleSize = if (rowItems.size >= 3) 11 else 12
+        val valueSize = if (rowItems.size >= 3) 22 else 25
+        for ((index, triple) in rowItems.withIndex()) {
+            val (value, title, fill) = triple
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                minimumHeight = dp(82)
+                setPadding(dp(8), dp(10), dp(8), dp(10))
+                background = rounded(fill, dp(15).toFloat(), getColor(R.color.line))
+                addView(text(value, valueSize, navyTitle).apply {
+                    gravity = Gravity.CENTER
+                    setTypeface(null, Typeface.BOLD)
+                })
+                addView(text(title, titleSize, navyTitle).apply {
+                    gravity = Gravity.CENTER
+                    maxLines = 3
+                    setPadding(0, dp(3), 0, 0)
+                })
+            }
+            line.addView(card, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index > 0) marginStart = dp(8) })
         }
-        line.addView(card, LinearLayout.LayoutParams(0, -2, 1f).apply { if (index > 0) marginStart = dp(7) })
+        add(parent, line, if (rowIndex == rowsList.lastIndex) 12 else 8)
     }
-    add(parent, line, 12)
+}
+
+internal fun capitalizeWordsTr(raw: String): String {
+    val tr = Locale.forLanguageTag("tr")
+    return raw.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ") { word ->
+        word.lowercase(tr).replaceFirstChar { it.titlecase(tr) }
+    }
 }
 
 internal fun MainActivity.message(value: String) { Toast.makeText(this, value, Toast.LENGTH_LONG).show() }
@@ -244,8 +264,8 @@ internal fun MainActivity.confirm(title: String, description: String, action: ()
 internal fun MainActivity.choose(title: String, values: List<String>, action: (Int) -> Unit) {
     AlertDialog.Builder(this).setTitle(title).setItems(values.toTypedArray()) { _, position -> action(position) }.show()
 }
-internal fun clock(time: Long): String = if (time <= 0) "—" else SimpleDateFormat("HH:mm", Locale.forLanguageTag("tr-TR")).format(Date(time))
-internal fun date(time: Long): String = if (time <= 0) "—" else SimpleDateFormat("d MMM yyyy · HH:mm", Locale.forLanguageTag("tr-TR")).format(Date(time))
+internal fun clock(time: Long): String = if (time <= 0) "—" else SimpleDateFormat("HH:mm", Locale("tr", "TR")).format(Date(time))
+internal fun date(time: Long): String = if (time <= 0) "—" else SimpleDateFormat("d MMM yyyy · HH:mm", Locale("tr", "TR")).format(Date(time))
 internal fun countdownText(milliseconds: Long): String {
     val seconds = ((milliseconds + 999).coerceAtLeast(0)) / 1000
     return if (seconds >= 3600) "%02d:%02d:%02d".format(Locale.ROOT, seconds / 3600, seconds / 60 % 60, seconds % 60)

@@ -176,9 +176,9 @@ internal fun MainActivity.members() {
     val pendingCount = allMembers.count { it.optString("status") == "PENDING" }
     val suspendedCount = allMembers.count { it.optString("status") == "SUSPENDED" }
     stats(listOf(
-        Triple(allMembers.size.toString(), "Toplam", lightSlate),
-        Triple(activeCount.toString(), "Aktif üye", green),
-        Triple(pendingCount.toString(), "Bekleyen", amber),
+        Triple(allMembers.size.toString(), "Toplam Kayıtlı Öğrenci", lightSlate),
+        Triple(activeCount.toString(), "Onaylanmış Öğrenciler", green),
+        Triple(pendingCount.toString(), "Onay Bekleyen Öğrenciler", amber),
     ))
 
     val search = field("Öğrenci ara", "Ad veya soyad yaz")
@@ -344,8 +344,8 @@ internal fun MainActivity.reports() {
         choose("Rapor aralığı", ranges.keys.toList()) { model.filter = ranges.keys.toList()[it]; render() }
     }
     val average = if (history.isEmpty()) "—" else "${history.map { it.optInt("minutes") }.average().toInt()} dk"
-    stats(listOf(Triple(history.size.toString(), "Toplam yıkama", green), Triple(average, "Ort. süre", lightSlate),
-        Triple(faults.toString(), "Arıza kaydı", pink)))
+    stats(listOf(Triple(history.size.toString(), "Toplam Tamamlanan Yıkamalar", green), Triple(average, "Ortalama Yıkama Süresi", lightSlate),
+        Triple(faults.toString(), "Toplam Arıza Kaydı Sayısı", pink)))
     section("Son 7 günün kullanımı")
     val graph = LinearLayout(this).apply { gravity = android.view.Gravity.BOTTOM; setPadding(0, dp(8), 0, dp(3)) }
     val calendar = java.util.Calendar.getInstance().apply { timeInMillis = now }

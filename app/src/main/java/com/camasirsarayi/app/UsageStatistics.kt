@@ -134,12 +134,12 @@ private fun MainActivity.showUsageStatistics(data: JSONObject, hours: List<Int>,
     add(ui.content, headerCard, 10)
 
     stats(listOf(
-        Triple(total.toString(), "Toplam yıkama", green),
-        Triple(peakHours.firstOrNull()?.let(::hourLabel) ?: "—", "En yoğun saat", amber),
+        Triple(total.toString(), "Toplam Yapılan Yıkama Sayısı", green),
+        Triple(peakHours.firstOrNull()?.let(::hourLabel) ?: "—", "Makinelerin En Yoğun Kullanıldığı Saat", amber),
     ))
     stats(listOf(
-        Triple(leader, "En çok kullanılan", lightSlate),
-        Triple(data.optInt("usedMachines").toString(), "Kullanılan makine", green),
+        Triple(leader, "En Çok Kullanılan Makine", lightSlate),
+        Triple(data.optInt("usedMachines").toString(), "Kullanım Yapılan Makine Sayısı", green),
     ))
 
     if (peakHours.size > 1) notice("Eşit yoğunluktaki saatler: " + peakHours.joinToString { hourLabel(it) })
